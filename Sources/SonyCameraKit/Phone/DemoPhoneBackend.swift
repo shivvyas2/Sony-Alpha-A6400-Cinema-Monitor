@@ -77,11 +77,25 @@ public final class DemoPhoneBackend: CameraBackend, PhonePhotoFiltering, @unchec
     public func cancelTouchAF() async throws { core.update { $0.touchPoint = nil } }
     public func focusDrive(steps: Int) async throws { core.update { $0.focusDrive(steps: steps) } }
 
-    public func settings() async -> [CameraSetting] { [core.exposureSetting] }
+    static let lenses = ["Main · 1×", "Ultra Wide · 0.5×", "Telephoto · 3×", "Front"]
+    private let lensLock = NSLock()
+    private var lens = DemoPhoneBackend.lenses[0]
+
+    public func settings() async -> [CameraSetting] {
+        [CameraSetting(id: PhoneBackendCore.lensSettingID, name: "Lens", group: "Camera", current: lensLock.withLock { lens },
+                       candidates: Self.lenses, settable: true), core.exposureSetting]
+    }
     public func setSetting(id: String, value: String) async throws {
+        if id == PhoneBackendCore.lensSettingID, Self.lenses.contains(value) {
+            lensLock.withLock { lens = value }
+            core.update { $0.setZoom(1) }
+            return
+        }
         guard id == PhoneBackendCore.exposureSettingID else { throw UnsupportedOperation("Setting \(id)") }
         core.update { $0.setExposureMode(value) }
     }
+
+    public func setZoom(factor: Double) async throws { core.update { $0.setZoom(factor) } }
 
     public func zoom(_ direction: ZoomDirection, _ movement: ZoomMovement) async throws {
         guard movement != .stop else { return }

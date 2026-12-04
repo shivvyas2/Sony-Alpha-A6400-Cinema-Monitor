@@ -541,6 +541,7 @@ public final class CameraSession {
     public func focusDrive(_ steps: Int) async { await perform("Focus") { try await $0.focusDrive(steps: steps) } }
     public func press(_ button: CameraButton) async { await perform(button.rawValue) { try await $0.press(button) } }
     public func zoom(_ direction: ZoomDirection, _ movement: ZoomMovement) async { await perform("Zoom") { try await $0.zoom(direction, movement) } }
+    public func setZoom(factor: Double) async { await perform("Zoom") { try await $0.setZoom(factor: factor) } }
     public func setStillSize(_ s: StillSize) async { await perform("Still size") { try await $0.setStillSize(s) } }
     public func setMovieQuality(_ v: String) async { await perform("Movie quality") { try await $0.setMovieQuality(v) } }
     public func setMovieFileFormat(_ v: String) async { await perform("Movie format") { try await $0.setMovieFileFormat(v) } }

@@ -59,5 +59,11 @@ public enum PhoneExposure {
         ExposureCompensation(index: Int((bias * 3).rounded()), minIndex: Int((minBias * 3).rounded(.up)), maxIndex: Int((maxBias * 3).rounded(.down)), stepIndex: 1)
     }
 
+    /// 0.5 → "0.5×", 1 → "1×", 2.4 → "2.4×".
+    public static func zoomLabel(_ factor: Double) -> String {
+        let r = (factor * 10).rounded() / 10
+        return (r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)) + "×"
+    }
+
     public static func bias(forIndex index: Int) -> Float { Float(index) / 3 }
 }

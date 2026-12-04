@@ -49,6 +49,8 @@ public protocol CameraBackend: AnyObject, Sendable {
     // they are listed here so a backend's own version is the one the session reaches.
     func liveviewImages() -> AsyncThrowingStream<LiveImage, Error>?
     func zoom(_ direction: ZoomDirection, _ movement: ZoomMovement) async throws
+    /// Zoom straight to a factor (1 = none). This device's camera only.
+    func setZoom(factor: Double) async throws
     func setStillSize(_ s: StillSize) async throws
     func setMovieQuality(_ v: String) async throws
     func setMovieFileFormat(_ v: String) async throws
@@ -98,6 +100,7 @@ public enum ZoomMovement: String, Sendable { case start = "start", stop = "stop"
 public extension CameraBackend {
     /// Power-zoom lenses over Wi-Fi only (`actZoom`); no zoom drive exists in the α6400's USB protocol.
     func zoom(_ direction: ZoomDirection, _ movement: ZoomMovement) async throws { throw UnsupportedOperation("Zoom") }
+    func setZoom(factor: Double) async throws { throw UnsupportedOperation("Zoom") }
     func setStillSize(_ s: StillSize) async throws { throw UnsupportedOperation("Still size") }
     func setMovieQuality(_ v: String) async throws { throw UnsupportedOperation("Movie quality") }
     func setMovieFileFormat(_ v: String) async throws { throw UnsupportedOperation("Movie file format") }

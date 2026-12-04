@@ -1,5 +1,6 @@
 import XCTest
 @testable import SonyCameraKit
+@testable import CinemaUI
 
 final class PhoneExposureTests: XCTestCase {
     func testParsesShutterStrings() {
@@ -27,5 +28,26 @@ final class PhoneExposureTests: XCTestCase {
         let c = PhoneExposure.compensation(bias: 0.67, minBias: -8, maxBias: 8)
         XCTAssertEqual(c.index, 2); XCTAssertEqual(c.minIndex, -24); XCTAssertEqual(c.maxIndex, 24); XCTAssertEqual(c.stepIndex, 1)
         XCTAssertEqual(PhoneExposure.bias(forIndex: -3), -1, accuracy: 1e-6)
+    }
+}
+
+final class ZoomStopTests: XCTestCase {
+    func testStopsRunWidestFirstWithADigitalTwoWhenNoLensSitsThere() {
+        let stops = ZoomStop.stops(lenses: ["Main · 1×", "Ultra Wide · 0.5×", "Telephoto · 3×", "Front"])
+        XCTAssertEqual(stops.map(\.reach), [0.5, 1, 2, 3])
+        XCTAssertEqual(stops[2].lens, "Main · 1×")
+    }
+    func testNoDigitalTwoBesideATwoTimesLens() {
+        XCTAssertEqual(ZoomStop.stops(lenses: ["Main · 1×", "Telephoto · 2×"]).map(\.reach), [1, 2])
+    }
+    func testActiveStopFollowsThePinch() {
+        let stops = ZoomStop.stops(lenses: ["Main · 1×", "Ultra Wide · 0.5×"])
+        XCTAssertEqual(ZoomStop.active(in: stops, lens: "Main · 1×", zoom: 1.6)?.reach, 1)
+        XCTAssertEqual(ZoomStop.active(in: stops, lens: "Main · 1×", zoom: 2.3)?.reach, 2)
+        XCTAssertEqual(ZoomStop.active(in: stops, lens: "Ultra Wide · 0.5×", zoom: 1)?.reach, 0.5)
+        XCTAssertNil(ZoomStop.active(in: stops, lens: "Front", zoom: 1))
+    }
+    func testZoomLabels() {
+        XCTAssertEqual(PhoneExposure.zoomLabel(0.5), "0.5×"); XCTAssertEqual(PhoneExposure.zoomLabel(1), "1×"); XCTAssertEqual(PhoneExposure.zoomLabel(2.44), "2.4×")
     }
 }

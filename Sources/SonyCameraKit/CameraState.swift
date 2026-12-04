@@ -64,6 +64,9 @@ public struct CameraState: Sendable, Equatable {
     public var recordingTimeSeconds: Int = 0
     public var numberOfShots: Int = 0
     public var zoomPosition: Int?
+    /// This device's camera: the zoom on the lens in use (1 = none) and how far it goes.
+    public var zoomFactor: Double?
+    public var maxZoomFactor: Double?
     public var stillSize: StillSize?
     public var stillSizeCandidates: [StillSize] = []
     public var movieQuality: String?
@@ -94,6 +97,7 @@ public struct CameraState: Sendable, Equatable {
         && a.touchAFPoint?.x == b.touchAFPoint?.x && a.touchAFPoint?.y == b.touchAFPoint?.y
         && a.battery == b.battery && a.storage == b.storage && a.recordingTimeSeconds == b.recordingTimeSeconds
         && a.numberOfShots == b.numberOfShots && a.zoomPosition == b.zoomPosition
+        && a.zoomFactor == b.zoomFactor && a.maxZoomFactor == b.maxZoomFactor
         && a.focalLengthMM == b.focalLengthMM && a.ccShift == b.ccShift && a.abShift == b.abShift
         && a.shutterSpeedCandidates == b.shutterSpeedCandidates && a.fNumberCandidates == b.fNumberCandidates
         && a.isoCandidates == b.isoCandidates && a.focusModeCandidates == b.focusModeCandidates

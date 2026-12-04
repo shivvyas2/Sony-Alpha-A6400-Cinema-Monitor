@@ -21,7 +21,7 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
     /// One physical lens. Single lenses, not the automatic multi-lens camera, so that manual
     /// exposure and focus always act on the lens the picture comes from.
     private struct Lens { let title: String; let device: AVCaptureDevice }
-    static let settingID = "phone.camera"
+    static let settingID = PhoneBackendCore.lensSettingID
 
     private let queue = DispatchQueue(label: "cinemahud.phone.camera")
     private let frameQueue = DispatchQueue(label: "cinemahud.phone.frames", qos: .userInteractive)
@@ -90,8 +90,9 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
             default: return "Main"
             }
         }
-        let all = back.map { Lens(title: title($0), device: $0) }
-        var found = all.filter { $0.title == "Main" } + all.filter { $0.title != "Main" }
+        let factors = Self.lensFactors()
+        let all = back.map { d in Lens(title: title(d) + " · " + PhoneExposure.zoomLabel(factors[d.uniqueID] ?? (d.deviceType == .builtInUltraWideCamera ? 0.5 : d.deviceType == .builtInTelephotoCamera ? 2 : 1)), device: d) }
+        var found = all.filter { $0.device.deviceType == .builtInWideAngleCamera } + all.filter { $0.device.deviceType != .builtInWideAngleCamera }
         if let front = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) { found.append(Lens(title: "Front", device: front)) }
         guard let first = found.first else { throw PhoneCameraError.noCamera }
         lenses = found
@@ -114,6 +115,20 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         guard session.isRunning else { throw PhoneCameraError(message: "The camera could not start. Another app may be using it.") }
         watchSession()
         startTimer()
+    }
+
+    /// Each back lens's reach against the main one (0.5, 1, 3 …), read from how the system's own
+    /// multi-lens camera switches between them.
+    private static func lensFactors() -> [String: Double] {
+        let virtual = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera],
+                                                       mediaType: .video, position: .back).devices.first
+        guard let virtual else { return [:] }
+        let parts = virtual.constituentDevices
+        let steps = [1.0] + virtual.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue)
+        guard parts.count == steps.count, let main = parts.firstIndex(where: { $0.deviceType == .builtInWideAngleCamera }) else { return [:] }
+        var out: [String: Double] = [:]
+        for (i, d) in parts.enumerated() { out[d.uniqueID] = steps[i] / steps[main] }
+        return out
     }
 
     /// A camera that stops under us (media services reset, another app taking it) is started again,
@@ -402,6 +417,15 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
             }
             let z = Double(self.lens?.device.videoZoomFactor ?? 1)
             self.core.update { $0.setZoom(z) }
+        }
+    }
+
+    public func setZoom(factor: Double) async throws {
+        try await run {
+            let top = CGFloat(self.core.model.limits.maxZoom)
+            let z = min(max(1, CGFloat(factor)), max(1, top))
+            self.withDevice { d in d.cancelVideoZoomRamp(); d.videoZoomFactor = z }
+            self.core.update { $0.setZoom(Double(z)) }
         }
     }
 

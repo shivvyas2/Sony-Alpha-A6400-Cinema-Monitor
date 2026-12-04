@@ -22,6 +22,10 @@ public struct MobileCameraView: View {
     @State private var freshShot: Int?
     /// This device's camera: the tool row over the picture is open.
     @State private var drawer = false
+    /// This device's camera: the value whose dial is up under the picture.
+    @State private var dial: PhoneDial?
+    @State private var pinchFrom: Double?
+    @State private var pinchSent: Double = 1
 
     enum MobileSheet: String, Identifiable {
         case guides, focus, zoom, format, settings, shutter, iris, iso, ev, wb, fps
@@ -85,12 +89,16 @@ public struct MobileCameraView: View {
             freshShot = id
             Task { try? await Task.sleep(for: .seconds(8)); if freshShot == id { freshShot = nil } }
         }
-        .onChange(of: session.phase.isConnected) { _, live in if !live { sheet = nil } }
+        .onChange(of: session.phase.isConnected) { _, live in if !live { sheet = nil; dial = nil } }
         .onAppear {
             processor.lutCube = overlays.activeLUT
             // Dev hook for screenshots: CINEMAHUD_OVERLAYS=sheet:focus opens a sheet on launch.
             // Dev hook for screenshots: CINEMAHUD_OVERLAYS=...,tools opens this device's tool row.
             if ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"]?.split(separator: ",").contains("tools") == true { drawer = true }
+            // ...,dial:iso opens that value's dial on this device's camera.
+            if let d = ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"]?.split(separator: ",").first(where: { $0.hasPrefix("dial:") }) {
+                dial = PhoneDial(rawValue: String(d.dropFirst(5)))
+            }
             // ...,shoot takes three demo photos and opens the last, to see the review strip.
             if ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"]?.split(separator: ",").contains("shoot") == true {
                 Task {
@@ -249,6 +257,8 @@ public struct MobileCameraView: View {
                 CameraRoundButton(icon: overlays.hideHUD ? "eye.slash" : "eye", label: overlays.hideHUD ? "Show overlays" : "Hide overlays", active: overlays.hideHUD) { toggleOverlays() }
                 CameraRoundButton(icon: "gearshape", label: "Settings") { sheet = .settings }
                 Spacer(minLength: 0)
+                ExposureModeSwitch(compact: true)
+                Spacer(minLength: 0)
                 CameraRoundButton(icon: "slider.horizontal.3", label: "Tools", active: drawer) { withAnimation(.easeOut(duration: 0.2)) { drawer.toggle() } }
             }
             .padding(.vertical, 10).frame(width: 56)
@@ -274,39 +284,103 @@ public struct MobileCameraView: View {
         HStack(spacing: 8) {
             CameraRoundButton(icon: overlays.hideHUD ? "eye.slash" : "eye", label: overlays.hideHUD ? "Show overlays" : "Hide overlays", active: overlays.hideHUD, side: 34) { toggleOverlays() }
             Spacer(minLength: 4)
-            if let e = session.lastError {
-                Text(e).font(.system(size: 11)).foregroundStyle(Theme.warn).lineLimit(2).minimumScaleFactor(0.7)
-            } else if let h = hint {
-                Text(h).font(.system(size: 11)).foregroundStyle(Theme.warn).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            Spacer(minLength: 4)
             CameraRoundButton(icon: "gearshape", label: "Settings", side: 34) { sheet = .settings }
         }
         .padding(.horizontal, 10)
+        // Centred on the screen whatever sits either side of it.
+        .overlay { ExposureModeSwitch() }
     }
 
     private func toggleOverlays() {
         withAnimation(.easeOut(duration: 0.2)) {
             overlays.hideHUD.toggle()
-            if overlays.hideHUD { drawer = false }
+            if overlays.hideHUD { drawer = false; dial = nil }
         }
     }
 
-    /// What floats over the bottom of the picture: the tool row when open, and the exposure readouts.
-    /// Each can be switched off in Settings; the eye hides them all.
+    /// What floats over the bottom of the picture, top to bottom: anything to say, the tool row when
+    /// open, the dial for the value being set (the lens buttons otherwise), and the readouts.
+    /// The readouts can be switched off in Settings; the eye hides everything.
     @ViewBuilder private var pictureOverlay: some View {
-        if !overlays.hideHUD, drawer || overlays.phoneReadouts {
-            VStack(spacing: 6) {
+        let notice = session.lastError ?? hint
+        VStack(spacing: 6) {
+            if let notice {
+                Text(notice).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.warn)
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                    .padding(.horizontal, 12).padding(.vertical, 6).background(Color.black.opacity(0.7), in: Capsule())
+                    .transition(.opacity)
+            }
+            if !overlays.hideHUD {
                 if drawer {
                     HStack(spacing: 8) { phoneTools }
                         .environment(\.mobileToolSize, CGSize(width: 58, height: MobileMetrics.target))
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if overlays.phoneReadouts { exposureRow(flexible: true).frame(maxWidth: 520) }
+                if let dial, overlays.phoneReadouts {
+                    dialView(dial).frame(maxWidth: 520).id(dial).transition(.opacity)
+                } else {
+                    ZoomPills()
+                }
+                if overlays.phoneReadouts { phoneExposureRow.frame(maxWidth: 520) }
             }
-            .padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
-            .frame(maxWidth: .infinity)
-            .background(LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
+        }
+        .padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background(LinearGradient(colors: [.clear, .black.opacity(overlays.hideHUD ? 0 : 0.6)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
+        .animation(.easeOut(duration: 0.18), value: dial)
+        .animation(.easeOut(duration: 0.18), value: notice)
+    }
+
+    private func toggleDial(_ which: PhoneDial) { dial = dial == which ? nil : which }
+
+    private func say(_ text: String) {
+        hint = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if hint == text { hint = nil } }
+    }
+
+    /// Values the camera is choosing read white; values held by hand read in the accent colour.
+    private var phoneExposureRow: some View {
+        let s = session.state
+        let manual = s.exposureMode == PhoneCameraModel.manual
+        let kelvin = s.whiteBalanceMode == PhoneCameraModel.kelvinWB
+        let mf = s.focusMode == PhoneCameraModel.manualFocus
+        return HStack(spacing: 2) {
+            PhoneReadout(label: "SHUTTER", value: s.shutterSpeed ?? "--", tint: manual ? Theme.accent : Theme.text, active: dial == .shutter) { toggleDial(.shutter) }
+            PhoneReadout(label: "ISO", value: s.iso ?? "--", tint: manual ? Theme.accent : Theme.text, active: dial == .iso) { toggleDial(.iso) }
+            PhoneReadout(label: "EV", value: s.exposureCompensation?.label ?? "--", tint: (s.exposureCompensation?.index ?? 0) == 0 ? Theme.text : Theme.accent,
+                         active: dial == .ev, dimmed: manual) {
+                if manual { dial = nil; say("EV belongs to Auto. In Manual, set shutter and ISO.") } else { toggleDial(.ev) }
+            }
+            PhoneReadout(label: "WB", value: wbValue(s), tint: kelvin ? Theme.accent : Theme.text, active: dial == .wb) { toggleDial(.wb) }
+            PhoneReadout(label: "FOCUS", value: mf ? "MF" : "AF", tint: mf ? Theme.accent : Theme.text, active: dial == .focus) { toggleDial(.focus) }
+            PhoneReadout(label: "IRIS", value: s.fNumber.map { "F" + $0 } ?? "--", dimmed: true) { say("This lens has a fixed aperture.") }
+        }
+    }
+
+    @ViewBuilder private func dialView(_ which: PhoneDial) -> some View {
+        let s = session.state
+        let takeover = s.exposureMode == PhoneCameraModel.manual ? nil : "AUTO · SLIDE TO SET BY HAND"
+        switch which {
+        case .shutter:
+            ValueDial(items: s.shutterSpeedCandidates, selected: s.shutterSpeed ?? "", caption: takeover) { v in Task { await session.setShutterSpeed(v) } }
+        case .iso:
+            ValueDial(items: s.isoCandidates, selected: s.iso ?? "", caption: takeover) { v in Task { await session.setISO(v) } }
+        case .ev:
+            let ev = s.exposureCompensation
+            ValueDial(items: ev.map { e in (e.minIndex ... e.maxIndex).map { String($0) } } ?? [], selected: ev.map { String($0.index) } ?? "",
+                      format: { i in
+                          let v = Double(Int(i) ?? 0) * (ev?.stepEV ?? 1.0 / 3)
+                          return abs(v) < 0.01 ? "0" : String(format: "%@%.1f", v > 0 ? "+" : "", v)
+                      }) { v in if let i = Int(v) { Task { await session.setExposureCompensation(index: i) } } }
+        case .wb:
+            let current = s.whiteBalanceMode == PhoneCameraModel.kelvinWB ? s.colorTemperature.map(String.init) ?? "" : PhoneCameraModel.autoWB
+            ValueDial(items: [PhoneCameraModel.autoWB] + stride(from: 2500, through: 9900, by: 100).map(String.init), selected: current,
+                      format: { Int($0) != nil ? $0 + "K" : "AUTO" }) { v in
+                if let k = Int(v) { Task { await session.setWhiteBalance(mode: PhoneCameraModel.kelvinWB, colorTemp: k) } }
+                else { Task { await session.setWhiteBalance(mode: PhoneCameraModel.autoWB, colorTemp: nil) } }
+            }
+        case .focus:
+            FocusWheel()
         }
     }
 
@@ -314,8 +388,7 @@ public struct MobileCameraView: View {
         MobileToolButton(icon: "grid", label: "GUIDES", active: overlays.grid || overlays.frameGuides || overlays.safeAreas || overlays.diagonals) { toggle(.guides) }
         MobileToolButton(icon: "waveform.path.ecg", label: "PEAK", active: overlays.peaking) { overlays.peaking.toggle() }
         MobileToolButton(icon: "plus.magnifyingglass", label: "2×", active: overlays.magnify) { overlays.magnify.toggle() }
-        MobileToolButton(icon: "arrow.up.left.and.arrow.down.right", label: "ZOOM", active: sheet == .zoom, enabled: session.state.supports("actZoom")) { toggle(.zoom) }
-        MobileToolButton(icon: "camera.aperture", label: "FOCUS", active: sheet == .focus) { toggle(.focus) }
+        MobileToolButton(icon: "camera.aperture", label: "ASSIST", active: sheet == .focus) { toggle(.focus) }
     }
 
     /// `narrow`: one page of an iPhone Duo held like a book, too narrow for rows of five.
@@ -566,6 +639,14 @@ public struct MobileCameraView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { afFlash = false }
                         Task { await session.touchAF(x: x, y: y) }
                     }
+                    .simultaneousGesture(MagnifyGesture().onChanged { g in
+                        guard ownCamera, let top = s.maxZoomFactor, top > 1 else { return }
+                        if pinchFrom == nil { pinchFrom = s.zoomFactor ?? 1; pinchSent = s.zoomFactor ?? 1 }
+                        let target = min(max(1, (pinchFrom ?? 1) * g.magnification), top)
+                        guard abs(target - pinchSent) / pinchSent > 0.01 else { return }
+                        pinchSent = target
+                        Task { await session.setZoom(factor: target) }
+                    }.onEnded { _ in pinchFrom = nil })
                 if let scope, overlays.scope != .none, overlays.shootingMode == .video {
                     // Scaled to stay inside short pictures (portrait phone), above the sharpness meter.
                     let k = min(1, rect.height * 0.5 / (CGFloat(scope.height) + 30))

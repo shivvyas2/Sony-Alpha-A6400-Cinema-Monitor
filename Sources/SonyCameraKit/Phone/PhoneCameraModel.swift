@@ -154,6 +154,7 @@ public struct PhoneCameraModel: Sendable, Equatable {
         s.battery = battery
         s.numberOfShots = shots
         s.focalLengthMM = limits.focalLengthMM
+        s.zoomFactor = zoom; s.maxZoomFactor = max(1, limits.maxZoom)
         if limits.maxZoom > 1 { s.zoomPosition = Int((log(zoom) / log(limits.maxZoom) * 100).rounded()) }
         return s
     }
@@ -195,6 +196,7 @@ final class PhoneBackendCore: @unchecked Sendable {
     }
 
     static let exposureSettingID = "phone.exposure"
+    static let lensSettingID = "phone.camera"
     /// Auto / Manual as a menu item: choosing a shutter or ISO value goes to Manual, this is the way back.
     var exposureSetting: CameraSetting {
         CameraSetting(id: Self.exposureSettingID, name: "Exposure", group: "Camera", current: model.exposureMode,
