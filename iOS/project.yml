@@ -26,8 +26,8 @@ targets:
       path: CinemaHUDMobile/Info.plist
       properties:
         CFBundleDisplayName: CinemaHUD
-        CFBundleShortVersionString: "2.5.3"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "2.6.0"
+        CFBundleVersion: "18"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -37,7 +37,8 @@ targets:
         UIViewControllerBasedStatusBarAppearance: false
         UIRequiresFullScreen: false
         NSLocalNetworkUsageDescription: "CinemaHUD finds and controls your Sony camera, or a Mac running CinemaHUD, on the local network."
-        NSPhotoLibraryAddUsageDescription: "CinemaHUD adds the photos your camera takes to your library."
+        NSPhotoLibraryAddUsageDescription: "CinemaHUD adds the photos you take to your library."
+        NSCameraUsageDescription: "CinemaHUD uses the camera when you choose to shoot with this device."
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSBonjourServices: ["_cinemahud._tcp"]

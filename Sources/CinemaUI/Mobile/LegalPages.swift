@@ -5,7 +5,7 @@ public enum LegalText {
     public static let developer = "Shiv Vyas"
     public static let contact = "shivvyas0209@gmail.com"
     public static let termsDate = "15 September 2026"
-    public static let privacyDate = "25 November 2026"
+    public static let privacyDate = "3 December 2026"
 
     public struct Paragraph: Identifiable, Equatable {
         public let id: Int
@@ -36,6 +36,8 @@ public enum LegalText {
     # Photos and recordings
 
     Images the camera hands over during a session are saved on this device, in the app's own folder (visible in the Files app under CinemaHUD). JPEGs are also added to your photo library, if you allow it; you can turn that off in Settings. The app can only add to the library, never read it. Blur, exposure and grain are measured on the device. Files stay on the device until you delete them, and the app does not upload anything. Export hands a photo to the app you pick in the share menu.
+
+    When you choose to shoot with this device's own camera, iOS asks for Camera permission. The picture is processed on the device, kept in the app's own folder and, if you allow it, added to your Photos library. CinemaHUD does not upload it.
 
     # Settings
 

@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.5.3</string>
+	<string>2.6.0</string>
 	<key>CFBundleVersion</key>
-	<string>15</string>
+	<string>18</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -35,10 +35,12 @@
 	<array>
 		<string>_cinemahud._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>CinemaHUD uses the camera when you choose to shoot with this device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CinemaHUD finds and controls your Sony camera, or a Mac running CinemaHUD, on the local network.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>CinemaHUD adds the photos your camera takes to your library.</string>
+	<string>CinemaHUD adds the photos you take to your library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

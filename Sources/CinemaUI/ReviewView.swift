@@ -82,7 +82,7 @@ struct ReviewView: View {
                 Group { if phone && portrait { phoneHeader(layout) } else { header(layout, phone: phone) } }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .background(alignment: .top) { if phone { Color.black.opacity(0.6).frame(height: layout.viewport.minY) } }
-                if overlays.qualityCheck {
+                if overlays.qualityCheck, session.qualityCheckAvailable {
                     // Portrait has a row for it; elsewhere it lies on the picture's corner.
                     let on = scale > 1 ? layout.viewport : (layout.picture.width < 300 && !layout.loupeOverPicture ? layout.loupe : layout.picture)
                     let at = !phone ? CGPoint(x: 12, y: 38) : (portrait ? CGPoint(x: 2, y: 66) : CGPoint(x: on.minX + 8, y: on.minY + 8))
@@ -153,7 +153,14 @@ struct ReviewView: View {
             let from = gestureStart?.center ?? mid
             if gestureStart == nil { gestureStart = (scale, from) }
             center = ReviewLayout.clamped(center: CGPoint(x: from.x + v.translation.width, y: from.y + v.translation.height), shown: shown, in: layout.viewport)
-        }.onEnded { _ in if !pinching { gestureStart = nil } })
+        }.onEnded { v in
+            #if !os(macOS)
+            // Not zoomed in: a sideways swipe steps through the photos, newer to the left as in Photos.
+            let dx = v.translation.width, dy = v.translation.height
+            if scale == 1, !pinching, abs(dx) > 50, abs(dx) > abs(dy) * 1.5 { session.reviewNeighbor(dx < 0 ? 1 : -1) }
+            #endif
+            if !pinching { gestureStart = nil }
+        })
         #if !os(macOS)
         .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.01).onChanged { v in
             if !pinching { pinching = true; gestureStart = (scale, mid) }

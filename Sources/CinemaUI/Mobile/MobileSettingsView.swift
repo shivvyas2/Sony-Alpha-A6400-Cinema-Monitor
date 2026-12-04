@@ -18,6 +18,38 @@ struct MobileSettingsView: View {
                     HStack { Text("Transport"); Spacer(); Text(session.transport?.rawValue ?? "—").foregroundStyle(Theme.dim) }
                     Button("Disconnect", role: .destructive) { session.disconnect(); dismiss() }
                 }
+                if session.transport == .phone, !session.settings.isEmpty {
+                    Section("This device's camera") {
+                        ForEach(session.settings) { item in
+                            Picker(item.name, selection: Binding(get: { item.current }, set: { v in Task { await session.setSetting(item.id, v) } })) {
+                                ForEach(item.candidates, id: \.self) { Text($0).tag($0) }
+                            }
+                            .disabled(!item.settable)
+                        }
+                        HStack { Text("Iris"); Spacer(); Text("f/\(session.state.fNumber ?? "—") · fixed lens").foregroundStyle(Theme.dim) }
+                    }
+                    Section {
+                        Toggle("Exposure readouts", isOn: $ov.phoneReadouts)
+                        Toggle("Looks row", isOn: $ov.phoneLooks)
+                        Toggle("Sharpness meter", isOn: $ov.showSharpnessMeter)
+                        Toggle("Hide everything", isOn: $ov.hideHUD)
+                        Toggle("Show each photo after taking it", isOn: Binding(get: { session.phoneAutoReview }, set: { session.phoneAutoReview = $0 }))
+                    } header: {
+                        Text("Over the picture")
+                    } footer: {
+                        Text("The eye button on the camera screen hides or shows all of these at once. New photos appear as the thumbnail beside the shutter.")
+                    }
+                }
+                Section {
+                    Picker("Look", selection: $ov.recipeID) {
+                        Text("None").tag(String?.none)
+                        ForEach(RecipeLibrary.all) { Text($0.name).tag(String?.some($0.id)) }
+                    }
+                } footer: {
+                    Text(session.transport == .phone
+                         ? "The look is shown live and saved into each photo. Clarity, texture, glow and grain appear in the saved photo only."
+                         : "On a Sony camera the look is a preview only. The camera's own file is never altered.")
+                }
                 Section("Display") {
                     Picker("Interpret feed as", selection: $ov.feedColorSpace) { ForEach(FeedColorSpace.allCases) { Text($0.short).tag($0) } }
                     Toggle("Enhanced upscaling (MetalFX)", isOn: $ov.enhanced)

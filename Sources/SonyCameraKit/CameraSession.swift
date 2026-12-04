@@ -59,6 +59,11 @@ public final class CameraSession {
     /// Shots taken this session, oldest first. Files stay on disk; the list resets on the next launch.
     public private(set) var shotLog = ShotLog()
     public var captures: [CapturedShot] { shotLog.shots }
+    /// Show each photo full-screen right after it is taken with this device's own camera. Off by default:
+    /// the picture stays live and the new shot appears as the thumbnail beside the shutter.
+    public var phoneAutoReview: Bool = UserDefaults.standard.bool(forKey: "phoneAutoReview") {
+        didSet { UserDefaults.standard.set(phoneAutoReview, forKey: "phoneAutoReview") }
+    }
     /// The shot being reviewed full-screen (photo mode). nil = live view.
     public var reviewShot: CapturedShot?
     /// Where the user last clicked to check focus (fractions of the frame), used when the transport has no touch AF.
@@ -83,9 +88,17 @@ public final class CameraSession {
     /// Manual focus drive works on USB, and through a Mac bridge whose camera is on USB.
     public var focusDriveAvailable: Bool {
         if transport == .usb { return true }
+        if transport == .phone { return state.focusModeCandidates.contains("MF") }
         if transport == .bridge, let b = backend as? BridgeBackend { return b.bridgedTransport == CameraTransportKind.usb.rawValue }
         return false
     }
+    /// Applied to each photo this device's own camera takes, before it is saved (the chosen look).
+    /// Returning nil keeps the camera's own picture.
+    @ObservationIgnored public var phonePhotoFilter: (@Sendable (Data) -> Data?)? {
+        didSet { (backend as? PhonePhotoFiltering)?.setPhotoFilter(phonePhotoFilter) }
+    }
+    /// The whole-photo sharpness and exposure check is for camera files; this device's own shots skip it.
+    public var qualityCheckAvailable: Bool { transport != .phone }
     @ObservationIgnored private var interpolator: MotionInterpolator? = MotionInterpolator()
     @ObservationIgnored private var displayCount = 0
     @ObservationIgnored private var displayWindow = Date()
@@ -134,9 +147,26 @@ public final class CameraSession {
     /// Connect to a Mac running CinemaHUD (bridge) instead of the camera directly.
     public func connectBridge(url: URL) async { await connect(BridgeBackend(baseURL: url)) }
 
+    /// A stand-in for this device's camera (Simulator, tests).
+    public func connectDemoPhone(name: String) async { await connect(DemoPhoneBackend(name: name)) }
+
+    #if os(iOS)
+    /// This device's own camera. The Simulator has none, so it gets the stand-in; so does CINEMAHUD_PHONE=demo.
+    public func connectPhone(name: String) async {
+        lastError = nil
+        #if targetEnvironment(simulator)
+        await connectDemoPhone(name: name)
+        #else
+        if ProcessInfo.processInfo.environment["CINEMAHUD_PHONE"] == "demo" { await connectDemoPhone(name: name) }
+        else { await connect(PhoneCameraBackend(name: name)) }
+        #endif
+    }
+    #endif
+
     public func connect(_ backend: CameraBackend) async {
         disconnect()
         self.backend = backend
+        (backend as? PhonePhotoFiltering)?.setPhotoFilter(phonePhotoFilter)
         transport = backend.kind
         phase = .connecting(await backend.displayName)
         do {
@@ -171,9 +201,46 @@ public final class CameraSession {
 
     // MARK: Loops
 
+    /// Files of photos taken with this device's camera before this launch. They are shown for review
+    /// but are not new: nothing saves, sends or announces them again.
+    public private(set) var earlierImageIDs: Set<CapturedImage.ID> = []
+    @ObservationIgnored private var restoredFolders: Set<URL> = []
+    /// Off for a session that must start with an empty list (tests).
+    @ObservationIgnored public var restoresEarlierPhotos = true
+    /// How many earlier photos the review strip goes back.
+    static let earlierPhotoLimit = 200
+
+    /// This device's camera keeps its photos in the app's own folder; the newest of them come back
+    /// into the list on connecting, oldest first, so the thumbnail and the review strip carry on
+    /// from the last session the way the system camera's do.
+    private func restoreEarlierPhonePhotos() {
+        guard restoresEarlierPhotos, transport == .phone, let backend else { return }
+        let base = backend is DemoPhoneBackend ? PhoneBackendCore.demoFolder : CaptureStore.defaultBase
+        guard restoredFolders.insert(base).inserted else { return }
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.creationDateKey, .isRegularFileKey]
+        guard let walk = fm.enumerator(at: base, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return }
+        var found: [(url: URL, date: Date)] = []
+        for case let url as URL in walk {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("CHUD_"), ["jpg", "jpeg", "heic"].contains(url.pathExtension.lowercased()),
+                  let v = try? url.resourceValues(forKeys: Set(keys)), v.isRegularFile == true else { continue }
+            found.append((url, v.creationDate ?? .distantPast))
+        }
+        found.sort { ($0.date, $0.url.lastPathComponent) < ($1.date, $1.url.lastPathComponent) }
+        var next = (captures.map(\.id).max() ?? 0) + 1
+        for item in found.suffix(Self.earlierPhotoLimit) {
+            if let shot = shotLog.restore(url: item.url, takenAt: item.date, id: next) {
+                if let id = shot.jpeg?.id { earlierImageIDs.insert(id) }
+                next += 1
+            }
+        }
+    }
+
     private func startCaptureLoop() {
         guard let backend else { return }
         captureTask?.cancel()
+        restoreEarlierPhonePhotos()
         shotBase = captures.map(\.id).max() ?? 0
         let events = backend.captureEvents()   // subscribe now, so a shot taken during start-up is not missed
         captureTask = Task { [weak self] in
@@ -195,7 +262,8 @@ public final class CameraSession {
         switch shotLog.apply(event, exposure: exposure, afPoint: af) {
         case .newShot(let shot):
             changed = shot
-            if !late { reviewShot = shot }           // auto review, like the body's own display
+            // Auto review, like the body's own display. This device's own camera stays live unless asked.
+            if !late, transport != .phone || phoneAutoReview { reviewShot = shot }
         case .updated(let shot):
             changed = shot
             if reviewShot?.id == shot.id { reviewShot = shot }
@@ -211,6 +279,7 @@ public final class CameraSession {
 
     /// Measures the file off the main thread. The JPEG wins over the RAW when both arrive.
     private func measure(_ image: CapturedImage, in shot: CapturedShot) {
+        guard qualityCheckAvailable else { return }
         if image.kind == .raw, quality[shot.id] != nil || shot.jpeg != nil { return }
         let url = image.url, id = shot.id, afPoint = shot.afPoint
         Task { [weak self] in
@@ -221,9 +290,10 @@ public final class CameraSession {
 
     private func startStateLoop() {
         guard let backend else { return }
+        let updates = backend.stateUpdates()   // subscribe now, so a change made right after connecting is not missed
         eventTask = Task { [weak self] in
             do {
-                for try await s in backend.stateUpdates() {
+                for try await s in updates {
                     guard let self, !Task.isCancelled else { return }
                     let wasRecording = self.state.isRecording
                     self.state = s
@@ -272,7 +342,8 @@ public final class CameraSession {
             var attempt = 0
             while !Task.isCancelled {
                 do {
-                    try await self?.consume(backend.liveviewFrames())
+                    if let images = backend.liveviewImages() { try await self?.consume(images: images) }
+                    else { try await self?.consume(backend.liveviewFrames()) }
                     attempt = 0
                 } catch {
                     if Task.isCancelled { return }
@@ -313,6 +384,18 @@ public final class CameraSession {
             } else {
                 display(CIImage(cgImage: img, options: [.colorSpace: NSNull()]))
             }
+        }
+        throw CancellationError()
+    }
+
+    /// Ready pictures (this device's camera): nothing to decode, shown as they arrive.
+    private func consume(images: AsyncThrowingStream<LiveImage, Error>) async throws {
+        for try await live in images {
+            if Task.isCancelled { break }
+            sourceCount += 1
+            let elapsed = Date().timeIntervalSince(sourceWindow)
+            if elapsed >= 1 { sourceFPS = Double(sourceCount) / elapsed; sourceCount = 0; sourceWindow = Date() }
+            display(live.image)
         }
         throw CancellationError()
     }
@@ -430,11 +513,15 @@ public final class CameraSession {
         reviewShot = nil
         await perform("Shoot") { try await $0.takePicture() }
     }
-    public func review(_ shot: CapturedShot?) { reviewShot = shot }
+    public func review(_ shot: CapturedShot?) {
+        reviewShot = shot
+        // Earlier sessions' photos are measured only when looked at.
+        if let shot, quality[shot.id] == nil, let image = shot.jpeg, earlierImageIDs.contains(image.id) { measure(image, in: shot) }
+    }
     /// Step to the previous (-1) or next (+1) shot while reviewing.
     public func reviewNeighbor(_ offset: Int) {
         guard let current = reviewShot, let n = shotLog.neighbor(of: current.id, offset: offset) else { return }
-        reviewShot = n
+        review(n)
     }
     public func toggleRecording() async {
         if state.isRecording { await perform("Stop REC") { try await $0.stopMovie() } }

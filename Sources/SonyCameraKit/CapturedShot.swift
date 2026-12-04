@@ -76,6 +76,18 @@ public struct ShotLog: Sendable, Equatable {
         }
     }
 
+    /// Adds a photo that was already complete on disk before this session (this device's camera roll).
+    /// Returns the shot, or nil when that file is already in the log.
+    @discardableResult
+    public mutating func restore(url: URL, takenAt: Date, id: Int) -> CapturedShot? {
+        guard !shots.contains(where: { $0.jpeg?.url == url || $0.id == id }) else { return nil }
+        var s = CapturedShot(id: id, takenAt: takenAt, exposure: ExposureSnapshot(state: CameraState()), afPoint: nil)
+        s.jpeg = CapturedImage(url: url, kind: .jpeg, filename: url.lastPathComponent, takenAt: takenAt, shotIndex: id, catchUp: true)
+        s.transferring = false
+        shots.append(s)
+        return s
+    }
+
     public func shot(_ id: Int) -> CapturedShot? { shots.first { $0.id == id } }
 
     public func neighbor(of id: Int, offset: Int) -> CapturedShot? {

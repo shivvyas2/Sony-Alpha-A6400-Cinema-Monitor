@@ -16,9 +16,10 @@ public final class PhotoSaver {
     public init() {}
 
     /// Call whenever the session's shots change; each file is saved once.
-    public func sync(_ shots: [CapturedShot]) {
+    /// `skipping`: files from earlier sessions, which were dealt with when they were taken.
+    public func sync(_ shots: [CapturedShot], skipping earlier: Set<CapturedImage.ID> = []) {
         guard autoSave else { return }
-        for image in shots.compactMap(\.jpeg) where !image.isPreview && status[image.id] == nil { save(image) }
+        for image in shots.compactMap(\.jpeg) where !image.isPreview && status[image.id] == nil && !earlier.contains(image.id) { save(image) }
     }
 
     public func save(_ image: CapturedImage) {

@@ -47,6 +47,16 @@ struct MobileRootView: View {
     @Environment(OverlaySettings.self) private var overlays
     @Environment(PhotoSaver.self) private var saver
     @State private var showIntro = ProcessInfo.processInfo.environment["CINEMAHUD_NO_INTRO"] == nil
+    /// The Sony panels are a second screen behind the start screen. CINEMAHUD_START=sony opens on them.
+    @State private var showSony = ProcessInfo.processInfo.environment["CINEMAHUD_START"] == "sony"
+    /// Set while the last thing tried was this device's camera, so a failure is reported on the start screen.
+    @State private var triedPhone = false
+
+    private var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "This iPad" : "This iPhone" }
+    private var phoneFailure: String? {
+        if triedPhone, case .failed(let why) = session.phase { return why }
+        return nil
+    }
 
     var body: some View {
         ZStack {
@@ -54,8 +64,13 @@ struct MobileRootView: View {
             Group {
                 if session.phase.isConnected {
                     MobileCameraView()
+                } else if showSony {
+                    // Looking for a Mac on the network starts only here, so the Local Network question waits for this choice.
+                    SonyConnectScreen { showSony = false }
                 } else {
-                    ConnectView()
+                    StartView(deviceName: deviceName, message: phoneFailure,
+                              onDevice: { triedPhone = true; await session.connectPhone(name: deviceName) },
+                              onSony: { triedPhone = false; withAnimation(.easeInOut(duration: 0.3)) { showSony = true } })
                 }
             }
             .transition(.opacity.combined(with: .scale(scale: 0.985)))
@@ -69,16 +84,30 @@ struct MobileRootView: View {
         .ignoresSafeArea(edges: .bottom)
         // A locked phone drops the camera and stops receiving photos.
         .onChange(of: session.phase.isConnected, initial: true) { _, live in UIApplication.shared.isIdleTimerDisabled = live }
-        .onChange(of: session.captures) { _, shots in saver.sync(shots) }
+        .onChange(of: session.captures) { _, shots in saver.sync(shots, skipping: session.earlierImageIDs) }
+        // The chosen look is saved into the photos this device's own camera takes.
+        .onChange(of: overlays.recipeID, initial: true) { _, _ in
+            if let recipe = overlays.recipe { session.phonePhotoFilter = { RecipeRenderer.render(jpeg: $0, recipe: recipe) } }
+            else { session.phonePhotoFilter = nil }
+        }
+        .onChange(of: session.transport) { _, t in
+            // After a session ends, come back to where it was started from.
+            if let t { showSony = t != .phone }
+        }
         .onChange(of: session.state.shootMode, initial: true) { _, dial in overlays.modeResolver.dial(dial) }
         .task {
             #if DEBUG
             if let ov = ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"] { overlays.applyDevFlags(ov) }
             #endif
             // Simulator convenience: CINEMAHUD_ADDRESS=127.0.0.1:8080 auto-connects to tools/camerasim.py on the Mac.
-            if let addr = ProcessInfo.processInfo.environment["CINEMAHUD_ADDRESS"], session.phase == .idle {
+            if ProcessInfo.processInfo.environment["CINEMAHUD_PHONE"] != nil, session.phase == .idle {
+                triedPhone = true
+                await session.connectPhone(name: deviceName)
+            } else if let addr = ProcessInfo.processInfo.environment["CINEMAHUD_ADDRESS"], session.phase == .idle {
+                showSony = true
                 await session.connect(toAddress: addr)
             } else if let b = ProcessInfo.processInfo.environment["CINEMAHUD_BRIDGE"], let url = URL(string: b), session.phase == .idle {
+                showSony = true
                 await session.connectBridge(url: url)
             }
         }

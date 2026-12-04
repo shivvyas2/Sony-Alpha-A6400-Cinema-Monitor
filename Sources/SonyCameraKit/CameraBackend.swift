@@ -1,6 +1,17 @@
 import Foundation
+import CoreImage
 
-public enum CameraTransportKind: String, Sendable { case wifi = "Wi-Fi", usb = "USB", bridge = "Mac" }
+public enum CameraTransportKind: String, Sendable {
+    case wifi = "Wi-Fi", usb = "USB", bridge = "Mac"
+    /// This device's own camera.
+    case phone = "Device"
+}
+
+/// One live-view picture that needs no decoding (the device's own camera hands over pixel buffers).
+public struct LiveImage: @unchecked Sendable {
+    public let image: CIImage
+    public init(_ image: CIImage) { self.image = image }
+}
 
 /// Everything `CameraSession` needs from a camera, regardless of transport.
 public protocol CameraBackend: AnyObject, Sendable {
@@ -33,6 +44,18 @@ public protocol CameraBackend: AnyObject, Sendable {
     func cancelTouchAF() async throws
     /// Files the camera hands over after each shot (app- or body-triggered), as they land on disk.
     func captureEvents() -> AsyncStream<CaptureEvent>
+
+    // Optional abilities. Each has a default (below, and in CameraSetting.swift) that refuses or returns nothing;
+    // they are listed here so a backend's own version is the one the session reaches.
+    func liveviewImages() -> AsyncThrowingStream<LiveImage, Error>?
+    func zoom(_ direction: ZoomDirection, _ movement: ZoomMovement) async throws
+    func setStillSize(_ s: StillSize) async throws
+    func setMovieQuality(_ v: String) async throws
+    func setMovieFileFormat(_ v: String) async throws
+    func settings() async -> [CameraSetting]
+    func setSetting(id: String, value: String) async throws
+    func focusDrive(steps: Int) async throws
+    func press(_ button: CameraButton) async throws
 }
 
 public struct UnsupportedOperation: Error, LocalizedError, Sendable {
@@ -64,6 +87,11 @@ public struct StillSize: Sendable, Equatable, Hashable, Identifiable {
     }
 }
 
+/// A camera that hands over finished photos made on this device, and lets them be finished further (a look).
+protocol PhonePhotoFiltering: AnyObject {
+    func setPhotoFilter(_ filter: (@Sendable (Data) -> Data?)?)
+}
+
 public enum ZoomDirection: String, Sendable { case `in` = "in", out = "out" }
 public enum ZoomMovement: String, Sendable { case start = "start", stop = "stop", oneShot = "1shot" }
 
@@ -73,4 +101,6 @@ public extension CameraBackend {
     func setStillSize(_ s: StillSize) async throws { throw UnsupportedOperation("Still size") }
     func setMovieQuality(_ v: String) async throws { throw UnsupportedOperation("Movie quality") }
     func setMovieFileFormat(_ v: String) async throws { throw UnsupportedOperation("Movie file format") }
+    /// Live view as ready pictures. A backend that returns a stream here is never asked for `liveviewFrames()`.
+    func liveviewImages() -> AsyncThrowingStream<LiveImage, Error>? { nil }
 }

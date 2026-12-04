@@ -93,6 +93,14 @@ public final class OverlaySettings {
     public var diagonals = false
     public var peakingColor: PeakingColor = .red
     public var showSharpnessMeter = true
+    /// This device's camera: exposure readouts drawn over the bottom of the picture.
+    public var phoneReadouts: Bool = UserDefaults.standard.object(forKey: "phoneReadouts") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(phoneReadouts, forKey: "phoneReadouts") }
+    }
+    /// This device's camera: the row of looks over the top of the picture.
+    public var phoneLooks: Bool = UserDefaults.standard.object(forKey: "phoneLooks") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(phoneLooks, forKey: "phoneLooks") }
+    }
     /// Display-only mist look (0 off, 0.5 MIST1, 1 MIST2): highlights halo and skin softens on the
     /// monitor; the camera records clean. Remembered across launches.
     public var mist: Double = UserDefaults.standard.double(forKey: "mist") {
@@ -108,12 +116,24 @@ public final class OverlaySettings {
         didSet { UserDefaults.standard.set(qualityCheck, forKey: "qualityCheck") }
     }
 
-    /// The LUT that should be applied to the feed right now, if any.
-    public var activeLUT: (data: Data, dimension: Int)? {
+    /// The chosen look (nil = None). Remembered across launches.
+    public var recipeID: String? = UserDefaults.standard.string(forKey: "recipe") {
+        didSet { UserDefaults.standard.set(recipeID, forKey: "recipe") }
+    }
+    public var recipe: Recipe? { RecipeLibrary.recipe(id: recipeID) }
+
+    /// The log conversion or loaded LUT, when that switch is on.
+    private var displayLUT: (data: Data, dimension: Int)? {
         guard lutOn else { return nil }
         if let customLUT { return customLUT }
         if let d = LUTBuilder.cube(for: profile) { return (d, LUTBuilder.dimension) }
         return nil
+    }
+
+    /// The cube that should be applied to the feed right now, if any: the display LUT, with the chosen look laid over it.
+    public var activeLUT: (data: Data, dimension: Int)? {
+        guard let recipe else { return displayLUT }
+        return (RecipeCube.build(recipe, over: displayLUT), RecipeCube.dimension)
     }
 }
 

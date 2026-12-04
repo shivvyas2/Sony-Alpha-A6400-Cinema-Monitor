@@ -20,6 +20,8 @@ public struct MobileCameraView: View {
     @State private var hint: String?
     @State private var isPortrait = true
     @State private var freshShot: Int?
+    /// This device's camera: the tool row over the picture is open.
+    @State private var drawer = false
 
     enum MobileSheet: String, Identifiable {
         case guides, focus, zoom, format, settings, shutter, iris, iso, ev, wb, fps
@@ -50,7 +52,12 @@ public struct MobileCameraView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let shot = session.reviewShot, overlays.shootingMode == .photo {
-                    ReviewView(shot: shot)
+                    if ownCamera {
+                        // This device's camera: the photos taken so far run along the bottom, to step through.
+                        VStack(spacing: 0) { ReviewView(shot: shot); ReviewStrip() }
+                    } else {
+                        ReviewView(shot: shot)
+                    }
                 } else if portrait {
                     portraitLayout(geo.size)
                 } else {
@@ -68,6 +75,7 @@ public struct MobileCameraView: View {
         .onChange(of: overlays.scope) { _, _ in reprocess(session.frame) }
         .onChange(of: overlays.lutOn) { _, _ in processor.lutCube = overlays.activeLUT; reprocess(session.frame) }
         .onChange(of: overlays.profile) { _, _ in processor.lutCube = overlays.activeLUT; reprocess(session.frame) }
+        .onChange(of: overlays.recipeID) { _, _ in processor.lutCube = overlays.activeLUT; reprocess(session.frame) }
         .onChange(of: overlays.feedColorSpace) { _, _ in reprocess(session.frame) }
         .onChange(of: overlays.rotation) { _, _ in reprocess(session.frame) }
         .onChange(of: overlays.shootingMode) { _, _ in reprocess(session.frame) }
@@ -81,6 +89,16 @@ public struct MobileCameraView: View {
         .onAppear {
             processor.lutCube = overlays.activeLUT
             // Dev hook for screenshots: CINEMAHUD_OVERLAYS=sheet:focus opens a sheet on launch.
+            // Dev hook for screenshots: CINEMAHUD_OVERLAYS=...,tools opens this device's tool row.
+            if ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"]?.split(separator: ",").contains("tools") == true { drawer = true }
+            // ...,shoot takes three demo photos and opens the last, to see the review strip.
+            if ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"]?.split(separator: ",").contains("shoot") == true {
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    for _ in 0 ..< 3 { await session.takePicture(); try? await Task.sleep(for: .seconds(1)) }
+                    session.review(session.captures.last)
+                }
+            }
             if let v = ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"], v.hasPrefix("sheet:"), let s = MobileSheet(rawValue: String(v.dropFirst(6))) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { sheet = s }
             }
@@ -90,7 +108,8 @@ public struct MobileCameraView: View {
     // MARK: Layouts
 
     @ViewBuilder private func landscapeLayout(_ size: CGSize) -> some View {
-        if overlays.shootingMode == .photo { landscapePhotoLayout } else { viewfinderLayout }
+        if ownCamera { phoneLandscapeLayout }
+        else if overlays.shootingMode == .photo { landscapePhotoLayout } else { viewfinderLayout }
     }
 
     /// Video, landscape: the cinema viewfinder. Exposure strip above, status strip below, the picture
@@ -180,6 +199,8 @@ public struct MobileCameraView: View {
             } secondary: {
                 ScrollView { portraitControls(narrow: true) }.frame(maxHeight: .infinity)
             }
+        case .compact where ownCamera, .expanded where ownCamera:
+            phonePortraitLayout(size)
         case .compact, .expanded:
             VStack(spacing: 0) {
                 topBand
@@ -192,6 +213,109 @@ public struct MobileCameraView: View {
                 }
             }
         }
+    }
+
+    // MARK: This device's own camera
+
+    /// Shooting with this device's camera: the picture gets the screen, the way the system camera does
+    /// it, and everything else either floats over it or sits in one row with the shutter.
+    private var ownCamera: Bool { session.transport == .phone }
+
+    /// Portrait: a slim bar, the picture at full width, the shutter row beneath.
+    private func phonePortraitLayout(_ size: CGSize) -> some View {
+        let bar: CGFloat = 44, shutterRow: CGFloat = 96
+        // Full width at the picture's own shape; given up only when the shutter would not fit below.
+        let height = min(size.width * pictureAspectInverse, max(120, size.height - bar - shutterRow))
+        return VStack(spacing: 0) {
+            phoneTopBar.frame(height: bar)
+            picture
+                .overlay(alignment: .bottom) { pictureOverlay }
+                .frame(height: height)
+            HStack {
+                LastShotButton().frame(maxWidth: .infinity)
+                primaryButton.avoidsFold()
+                CameraRoundButton(icon: "slider.horizontal.3", label: "Tools", active: drawer) { withAnimation(.easeOut(duration: 0.2)) { drawer.toggle() } }
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 20)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    /// Landscape: the picture at full height between two narrow columns.
+    private var phoneLandscapeLayout: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 10) {
+                CameraRoundButton(icon: overlays.hideHUD ? "eye.slash" : "eye", label: overlays.hideHUD ? "Show overlays" : "Hide overlays", active: overlays.hideHUD) { toggleOverlays() }
+                CameraRoundButton(icon: "gearshape", label: "Settings") { sheet = .settings }
+                Spacer(minLength: 0)
+                CameraRoundButton(icon: "slider.horizontal.3", label: "Tools", active: drawer) { withAnimation(.easeOut(duration: 0.2)) { drawer.toggle() } }
+            }
+            .padding(.vertical, 10).frame(width: 56)
+            ZStack(alignment: .trailing) {
+                picture.overlay(alignment: .bottom) { pictureOverlay }
+                if let which = sheet, which.docksInLandscape {
+                    MobilePanel(onClose: { sheet = nil }) { sheetView(which) }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: sheet)
+            VStack(spacing: 18) {
+                Spacer(minLength: 0)
+                primaryButton
+                LastShotButton()
+                Spacer(minLength: 0)
+            }
+            .frame(width: 92)
+        }
+    }
+
+    private var phoneTopBar: some View {
+        HStack(spacing: 8) {
+            CameraRoundButton(icon: overlays.hideHUD ? "eye.slash" : "eye", label: overlays.hideHUD ? "Show overlays" : "Hide overlays", active: overlays.hideHUD, side: 34) { toggleOverlays() }
+            Spacer(minLength: 4)
+            if let e = session.lastError {
+                Text(e).font(.system(size: 11)).foregroundStyle(Theme.warn).lineLimit(2).minimumScaleFactor(0.7)
+            } else if let h = hint {
+                Text(h).font(.system(size: 11)).foregroundStyle(Theme.warn).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: 4)
+            CameraRoundButton(icon: "gearshape", label: "Settings", side: 34) { sheet = .settings }
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private func toggleOverlays() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            overlays.hideHUD.toggle()
+            if overlays.hideHUD { drawer = false }
+        }
+    }
+
+    /// What floats over the bottom of the picture: the tool row when open, and the exposure readouts.
+    /// Each can be switched off in Settings; the eye hides them all.
+    @ViewBuilder private var pictureOverlay: some View {
+        if !overlays.hideHUD, drawer || overlays.phoneReadouts {
+            VStack(spacing: 6) {
+                if drawer {
+                    HStack(spacing: 8) { phoneTools }
+                        .environment(\.mobileToolSize, CGSize(width: 58, height: MobileMetrics.target))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if overlays.phoneReadouts { exposureRow(flexible: true).frame(maxWidth: 520) }
+            }
+            .padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
+            .frame(maxWidth: .infinity)
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
+        }
+    }
+
+    @ViewBuilder private var phoneTools: some View {
+        MobileToolButton(icon: "grid", label: "GUIDES", active: overlays.grid || overlays.frameGuides || overlays.safeAreas || overlays.diagonals) { toggle(.guides) }
+        MobileToolButton(icon: "waveform.path.ecg", label: "PEAK", active: overlays.peaking) { overlays.peaking.toggle() }
+        MobileToolButton(icon: "plus.magnifyingglass", label: "2×", active: overlays.magnify) { overlays.magnify.toggle() }
+        MobileToolButton(icon: "arrow.up.left.and.arrow.down.right", label: "ZOOM", active: sheet == .zoom, enabled: session.state.supports("actZoom")) { toggle(.zoom) }
+        MobileToolButton(icon: "camera.aperture", label: "FOCUS", active: sheet == .focus) { toggle(.focus) }
     }
 
     /// `narrow`: one page of an iPhone Duo held like a book, too narrow for rows of five.
@@ -237,7 +361,8 @@ public struct MobileCameraView: View {
     private var topBand: some View {
         let s = session.state
         return HStack(spacing: 12) {
-            ModeSwitch(mode: overlays.shootingMode) { switchMode(to: $0) }
+            // This device's own camera is photo only for now.
+            if session.transport != .phone { ModeSwitch(mode: overlays.shootingMode) { switchMode(to: $0) } }
             if let h = hint { Text(h).font(.system(size: 11)).foregroundStyle(Theme.warn).lineLimit(1).minimumScaleFactor(0.7) }
             Spacer(minLength: 4)
             if s.isRecording {
@@ -450,19 +575,24 @@ public struct MobileCameraView: View {
                         .frame(width: rect.width, height: rect.height, alignment: .bottomLeading)
                         .position(x: rect.midX, y: rect.midY)
                 }
-                if overlays.showSharpnessMeter || overlays.shootingMode == .photo {
+                if ownCamera ? (overlays.showSharpnessMeter && !overlays.hideHUD) : (overlays.showSharpnessMeter || overlays.shootingMode == .photo) {
                     HStack(spacing: 8) { FocusDot(status: s.focusStatus); SharpnessBar(ratio: liveSharpness) }
                         .padding(8).background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
-                        .position(x: rect.minX + 70, y: rect.maxY - 22)
+                        // On this device's camera the readouts own the bottom edge: the meter sits under the looks.
+                        .position(x: rect.minX + 70, y: ownCamera ? rect.minY + (overlays.phoneLooks ? 62 : 24) : rect.maxY - 22)
                         .allowsHitTesting(false)
                 }
                 // Video mode has no review: the newest still's check shows over the picture for a few seconds.
-                if overlays.qualityCheck, overlays.shootingMode == .video, let id = freshShot {
+                if overlays.qualityCheck, session.qualityCheckAvailable, overlays.shootingMode == .video, let id = freshShot {
                     QualityOverlay(quality: session.quality[id], compact: !MobileMetrics.isPad)
                         .frame(maxWidth: rect.width - 24)
                         .position(x: rect.midX, y: rect.minY + 24)
                 }
-                if overlays.shootingMode == .photo, !session.captures.isEmpty, !isPortrait {
+                // Looks for this device's own camera, along the top of the picture.
+                if ownCamera, overlays.phoneLooks, !overlays.hideHUD {
+                    RecipeChips().frame(width: rect.width).position(x: rect.midX, y: rect.minY + 24)
+                }
+                if overlays.shootingMode == .photo, !session.captures.isEmpty, !isPortrait, !ownCamera {
                     MobileFilmstrip().frame(width: min(rect.width - 160, 600)).position(x: rect.midX, y: rect.maxY - 30)
                 }
             }
@@ -507,7 +637,7 @@ public struct MobileCameraView: View {
         let video = overlays.shootingMode == .video
         processed = processor.pipeline(source, peaking: overlays.peaking, zebra: video && overlays.zebra, zebraLevel: overlays.zebraLevel,
                                        falseColor: video && overlays.falseColor, rotation: overlays.rotation, peakingColor: overlays.peakingColor.rgb)
-        if overlays.showSharpnessMeter || overlays.shootingMode == .photo {
+        if ownCamera ? overlays.showSharpnessMeter : (overlays.showSharpnessMeter || overlays.shootingMode == .photo) {
             let point = session.focusCheckPoint ?? session.state.touchAFPoint.map { CGPoint(x: $0.x / 100, y: $0.y / 100) }
             meter.measure(frame, afPoint: point) { r in liveSharpness = r }
         }

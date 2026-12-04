@@ -338,6 +338,103 @@ struct SharpnessBar: View {
     }
 }
 
+/// The newest shot as a small tile beside the shutter, as in the system camera; tap to review it.
+struct LastShotButton: View {
+    @Environment(CameraSession.self) private var session
+    @State private var thumbs = ThumbnailCache()
+    var side: CGFloat = 48
+    var body: some View {
+        let shot = session.captures.last
+        Button { if let shot { session.review(shot) } } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.12))
+                if let url = shot?.primary?.url, let t = thumbs.image(for: url) {
+                    Image(decorative: t, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else if shot != nil {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "photo").font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.dim)
+                }
+            }
+            .frame(width: side, height: side)
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(shot == nil)
+        .accessibilityLabel(shot == nil ? "No photos yet" : "Review last photo")
+    }
+}
+
+/// The session's photos as a strip under the one being reviewed, newest on the right, as in the
+/// system camera's viewer: tap one to see it, the lit one is on screen.
+struct ReviewStrip: View {
+    @Environment(CameraSession.self) private var session
+    @State private var thumbs = ThumbnailCache()
+    var side: CGFloat = 52
+    var body: some View {
+        let current = session.reviewShot?.id
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(session.captures) { shot in
+                        let on = shot.id == current
+                        Button { session.review(shot) } label: {
+                            ZStack {
+                                Rectangle().fill(Color.white.opacity(0.12))
+                                if let url = shot.primary?.url, let t = thumbs.image(for: url) {
+                                    Image(decorative: t, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                                } else if shot.transferring {
+                                    ProgressView().controlSize(.mini)
+                                }
+                            }
+                            .frame(width: on ? side : side * 0.72, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.white.opacity(on ? 0.95 : 0), lineWidth: 2))
+                            .opacity(on ? 1 : 0.7)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(shot.id)
+                        .accessibilityLabel("Photo \((session.captures.firstIndex { $0.id == shot.id } ?? 0) + 1) of \(session.captures.count)")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .animation(.easeOut(duration: 0.15), value: current)
+            }
+            .onChange(of: current, initial: true) { _, id in
+                if let id { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) } }
+            }
+        }
+        .frame(height: side + 16)
+        .background(Color.black)
+    }
+}
+
+/// Round glass button for the phone camera's own chrome: an icon only, lit when on.
+struct CameraRoundButton: View {
+    let icon: String
+    let label: String
+    var active = false
+    var side: CGFloat = 40
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(active ? Color.black : Theme.text)
+                .frame(width: side, height: side)
+                .background(active ? Theme.accent : Color.white.opacity(0.14), in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
 /// This session's shots; tap to review.
 struct MobileFilmstrip: View {
     @Environment(CameraSession.self) private var session
