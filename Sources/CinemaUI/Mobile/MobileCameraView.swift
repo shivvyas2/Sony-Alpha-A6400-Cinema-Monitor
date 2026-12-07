@@ -1,5 +1,6 @@
 #if !os(macOS)
 import SwiftUI
+import AVFoundation
 import CoreImage
 import SonyCameraKit
 import DuoKit
@@ -10,6 +11,7 @@ public struct MobileCameraView: View {
     @Environment(CameraSession.self) private var session
     @Environment(OverlaySettings.self) private var overlays
     @Environment(\.duoLayout) private var duo
+    @Environment(PhotoSaver.self) private var saver
     @State private var processor = FrameProcessor()
     @State private var processed: CIImage?
     @State private var scope: CGImage?
@@ -90,6 +92,17 @@ public struct MobileCameraView: View {
             Task { try? await Task.sleep(for: .seconds(8)); if freshShot == id { freshShot = nil } }
         }
         .onChange(of: session.phase.isConnected) { _, live in if !live { sheet = nil; dial = nil } }
+        .onChange(of: session.clips.count) { old, new in
+            guard new > old, let clip = session.clips.last else { return }
+            Task { say(await saver.save(clip: clip), for: 5) }
+        }
+        .onChange(of: overlays.shootingMode) { _, mode in
+            guard ownCamera, mode == .video else { return }
+            dial = nil
+            // Said once on the way in, rather than found out from a silent or plain clip.
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .denied { say("Microphone access is off. Clips record without sound.", for: 5) }
+            else if overlays.recipe != nil { say("Looks show while you film. Clips are saved without them for now.", for: 5) }
+        }
         .onAppear {
             processor.lutCube = overlays.activeLUT
             // Dev hook for screenshots: CINEMAHUD_OVERLAYS=sheet:focus opens a sheet on launch.
@@ -105,6 +118,18 @@ public struct MobileCameraView: View {
                     try? await Task.sleep(for: .seconds(3))
                     for _ in 0 ..< 3 { await session.takePicture(); try? await Task.sleep(for: .seconds(1)) }
                     session.review(session.captures.last)
+                }
+            }
+            // ...,film switches this device's camera to video and records for a few seconds; film:hold keeps recording.
+            if let f = ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"]?.split(separator: ",").first(where: { $0.hasPrefix("film") }) {
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    await session.setShootMode("movie")
+                    try? await Task.sleep(for: .seconds(2))
+                    await session.toggleRecording()
+                    if f == "film:hold" { return }
+                    try? await Task.sleep(for: .seconds(4))
+                    await session.toggleRecording()
                 }
             }
             if let v = ProcessInfo.processInfo.environment["CINEMAHUD_OVERLAYS"], v.hasPrefix("sheet:"), let s = MobileSheet(rawValue: String(v.dropFirst(6))) {
@@ -231,7 +256,7 @@ public struct MobileCameraView: View {
 
     /// Portrait: a slim bar, the picture at full width, the shutter row beneath.
     private func phonePortraitLayout(_ size: CGSize) -> some View {
-        let bar: CGFloat = 44, shutterRow: CGFloat = 96
+        let bar: CGFloat = 44, shutterRow: CGFloat = 138
         // Full width at the picture's own shape; given up only when the shutter would not fit below.
         let height = min(size.width * pictureAspectInverse, max(120, size.height - bar - shutterRow))
         return VStack(spacing: 0) {
@@ -239,8 +264,9 @@ public struct MobileCameraView: View {
             picture
                 .overlay(alignment: .bottom) { pictureOverlay }
                 .frame(height: height)
+            phoneModeRow.padding(.top, 8)
             HStack {
-                LastShotButton().frame(maxWidth: .infinity)
+                lastShot.frame(maxWidth: .infinity)
                 primaryButton.avoidsFold()
                 CameraRoundButton(icon: "slider.horizontal.3", label: "Tools", active: drawer) { withAnimation(.easeOut(duration: 0.2)) { drawer.toggle() } }
                     .frame(maxWidth: .infinity)
@@ -270,14 +296,44 @@ public struct MobileCameraView: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: sheet)
-            VStack(spacing: 18) {
+            VStack(spacing: 12) {
                 Spacer(minLength: 0)
+                if session.state.isRecording { recordingBadge } else { ModeSwitch(mode: overlays.shootingMode, vertical: true) { switchMode(to: $0) } }
                 primaryButton
-                LastShotButton()
+                if overlays.shootingMode == .video { MovieQualityMenu() } else { lastShot }
                 Spacer(minLength: 0)
             }
             .frame(width: 92)
         }
+    }
+
+    /// PHOTO | VIDEO under the picture, with what a clip is recorded at beside it while filming.
+    private var phoneModeRow: some View {
+        HStack(spacing: 10) {
+            // While a clip runs the mode cannot change, so its place shows the take instead.
+            if session.state.isRecording { recordingBadge } else { ModeSwitch(mode: overlays.shootingMode) { switchMode(to: $0) } }
+            if overlays.shootingMode == .video { MovieQualityMenu() }
+        }
+        .frame(height: 34)
+    }
+
+    /// The last photo's thumbnail. Clips go to Photos and are not reviewed here, so while filming its place stays empty.
+    @ViewBuilder private var lastShot: some View {
+        if overlays.shootingMode == .photo { LastShotButton() } else { Color.clear.frame(width: 48, height: 48) }
+    }
+
+    /// The running time of the take, where the mode switch sits when nothing is recording.
+    private var recordingBadge: some View {
+        let t = session.state.recordingTimeSeconds
+        return HStack(spacing: 6) {
+            Circle().fill(Theme.rec).frame(width: 9, height: 9)
+            Text(t >= 3600 ? duration(t) : String(format: "%d:%02d", t / 60, t % 60)).font(Theme.strip(14)).foregroundStyle(.white).monospacedDigit()
+        }
+        .padding(.horizontal, 12).frame(height: 30).background(Theme.rec.opacity(0.25), in: Capsule())
+        .overlay(Capsule().stroke(Theme.rec, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Recording, \(t / 60) minutes \(t % 60) seconds")
+        .accessibilityIdentifier("recordingBadge")
     }
 
     private var phoneTopBar: some View {
@@ -333,9 +389,9 @@ public struct MobileCameraView: View {
 
     private func toggleDial(_ which: PhoneDial) { dial = dial == which ? nil : which }
 
-    private func say(_ text: String) {
+    private func say(_ text: String, for seconds: Double = 3) {
         hint = text
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if hint == text { hint = nil } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { if hint == text { hint = nil } }
     }
 
     /// Values the camera is choosing read white; values held by hand read in the accent colour.
@@ -434,8 +490,7 @@ public struct MobileCameraView: View {
     private var topBand: some View {
         let s = session.state
         return HStack(spacing: 12) {
-            // This device's own camera is photo only for now.
-            if session.transport != .phone { ModeSwitch(mode: overlays.shootingMode) { switchMode(to: $0) } }
+            ModeSwitch(mode: overlays.shootingMode) { switchMode(to: $0) }
             if let h = hint { Text(h).font(.system(size: 11)).foregroundStyle(Theme.warn).lineLimit(1).minimumScaleFactor(0.7) }
             Spacer(minLength: 4)
             if s.isRecording {

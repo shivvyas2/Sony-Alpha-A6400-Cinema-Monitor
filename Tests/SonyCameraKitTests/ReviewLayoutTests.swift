@@ -52,4 +52,18 @@ final class ReviewLayoutTests: XCTestCase {
         let c = ReviewLayout.center(CGPoint(x: 200, y: 200), zoomedBy: 2, around: CGPoint(x: 250, y: 220))
         XCTAssertEqual(c, CGPoint(x: 150, y: 180))
     }
+
+    func testWithoutDetailsThePictureGetsEverythingUnderTheHeader() {
+        for size in [CGSize(width: 393, height: 760), CGSize(width: 760, height: 393), CGSize(width: 320, height: 500)] {
+            for aspect: CGFloat in [1.5, 4.0 / 3, 0.75, 16.0 / 9] {
+                let l = ReviewLayout(size: size, aspect: aspect, header: 36, details: false)
+                let whole = ReviewLayout.fit(aspect, in: l.viewport.size)
+                XCTAssertEqual(l.picture.width, whole.width, accuracy: 0.01)
+                XCTAssertEqual(l.picture.height, whole.height, accuracy: 0.01)
+                XCTAssertEqual(l.picture.midX, l.viewport.midX, accuracy: 0.01)
+                XCTAssertEqual(l.picture.midY, l.viewport.midY, accuracy: 0.01)
+                XCTAssertEqual(l.loupe, .zero, "no crop to place")
+            }
+        }
+    }
 }

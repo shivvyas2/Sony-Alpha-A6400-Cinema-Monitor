@@ -53,6 +53,10 @@ struct ReviewView: View {
     @State private var pinching = false
     @State private var failed = false
 
+    /// A photo from this device's camera opens as the picture alone; the details come when asked for.
+    /// A Sony camera's review is a focus check, so there they are always shown.
+    private var details: Bool { session.transport != .phone || overlays.phoneReviewDetails }
+
     private var current: CapturedImage? { overlays.reviewShowsRAW ? (shot.raw ?? shot.jpeg) : (shot.jpeg ?? shot.raw) }
 
     var body: some View {
@@ -75,14 +79,14 @@ struct ReviewView: View {
                     ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 // Zoomed in on a phone the picture itself is the crop, and gets the whole screen.
-                if scale == 1 || !phone {
+                if details, scale == 1 || !phone {
                     if let full, let report { loupe(full, report: report, rect: layout.loupe, phone: phone) }
                     else if image != nil, phone, !layout.loupeOverPicture { loupePlaceholder(layout.loupe) }
                 }
-                Group { if phone && portrait { phoneHeader(layout) } else { header(layout, phone: phone) } }
+                Group { if !details { plainHeader(layout) } else if phone && portrait { phoneHeader(layout) } else { header(layout, phone: phone) } }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .background(alignment: .top) { if phone { Color.black.opacity(0.6).frame(height: layout.viewport.minY) } }
-                if overlays.qualityCheck, session.qualityCheckAvailable {
+                if details, overlays.qualityCheck, session.qualityCheckAvailable {
                     // Portrait has a row for it; elsewhere it lies on the picture's corner.
                     let on = scale > 1 ? layout.viewport : (layout.picture.width < 300 && !layout.loupeOverPicture ? layout.loupe : layout.picture)
                     let at = !phone ? CGPoint(x: 12, y: 38) : (portrait ? CGPoint(x: 2, y: 66) : CGPoint(x: on.minX + 8, y: on.minY + 8))
@@ -101,6 +105,7 @@ struct ReviewView: View {
 
     private func layout(_ size: CGSize, phone: Bool, portrait: Bool) -> ReviewLayout {
         let aspect = image.map { CGFloat($0.width) / CGFloat($0.height) } ?? 1.5
+        if !details { return ReviewLayout(size: size, aspect: aspect, header: 36, details: false) }
         if phone {
             // Portrait keeps a row for the check strip; in landscape it lies over the picture's corner.
             return ReviewLayout(size: size, aspect: aspect, header: portrait ? (overlays.qualityCheck ? 96 : 60) : 36)
@@ -124,7 +129,7 @@ struct ReviewView: View {
             Image(decorative: img, scale: 1).resizable().interpolation(percent(layout) >= 100 ? .none : .high)
                 .frame(width: shown.width, height: shown.height)
                 .position(mid)
-            if let report, scale == 1 {
+            if details, let report, scale == 1 {
                 // where the image is actually sharpest, so a MISSED verdict says where focus went
                 Rectangle().stroke(Theme.warn, lineWidth: 1.5).frame(width: fit.width / CGFloat(report.tiles), height: fit.height / CGFloat(report.tiles))
                     .position(x: fit.minX + fit.width * report.peakPoint.x, y: fit.minY + fit.height * report.peakPoint.y)
@@ -275,6 +280,7 @@ struct ReviewView: View {
             if shot.transferring { Text(shot.raw == nil && current?.isPreview == false ? "TRANSFERRING RAW…" : "TRANSFERRING…").font(Theme.label(10)).tracking(1.5).foregroundStyle(Theme.warn).lineLimit(1) }
             if let e = shot.error { Text(e).font(Theme.mono(11)).foregroundStyle(Theme.warn).lineLimit(1) }
             zoomAndCount(layout)
+            detailsButton
             saveAndExport
         }
         .minimumScaleFactor(0.7)
@@ -290,6 +296,7 @@ struct ReviewView: View {
                 Text(current?.filename ?? "").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
                 kindBadge
                 Spacer(minLength: 4)
+                detailsButton
                 export
             }
             .frame(height: 36)
@@ -303,6 +310,34 @@ struct ReviewView: View {
             .frame(height: 24)
         }
         .padding(.horizontal, 12)
+    }
+
+    /// The picture alone: back to live, which photo this is, and the two things to do with it.
+    private func plainHeader(_ layout: ReviewLayout) -> some View {
+        HStack(spacing: 12) {
+            liveButton
+            Spacer(minLength: 4)
+            if scale > 1 { Text("\(percent(layout))%").font(Theme.label(10)).tracking(1.5).foregroundStyle(Theme.dim).fixedSize() }
+            Text("\(session.captures.firstIndex(where: { $0.id == shot.id }).map { $0 + 1 } ?? 0)/\(session.captures.count)").font(Theme.mono(12)).foregroundStyle(Theme.dim).fixedSize()
+            detailsButton
+            export
+        }
+        .padding(.horizontal, 12).frame(height: 36)
+        .background(Color.black.opacity(0.6))
+    }
+
+    /// Shows or hides the details. Only for this device's camera; a Sony review always has them.
+    @ViewBuilder private var detailsButton: some View {
+        if session.transport == .phone {
+            Button { overlays.phoneReviewDetails.toggle() } label: {
+                Image(systemName: overlays.phoneReviewDetails ? "info.circle.fill" : "info.circle").font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(overlays.phoneReviewDetails ? Theme.accent : .white)
+                    .frame(width: 36, height: 32).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).focusEffectDisabled()
+            .accessibilityLabel(overlays.phoneReviewDetails ? "Hide details" : "Show details")
+            .accessibilityIdentifier("reviewDetails")
+        }
     }
 
     private var liveButton: some View {

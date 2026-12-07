@@ -50,6 +50,13 @@ public struct PhoneCameraModel: Sendable, Equatable {
     private var touchY: Double?
     public var capturing = false
     public var shots = 0
+    /// "still" or "movie", as the camera protocol names them.
+    public private(set) var shootMode = "still"
+    public private(set) var movieQuality = PhoneMovieQuality.standard.label
+    /// What the lens in use can record, best first.
+    public private(set) var movieQualityCandidates = PhoneMovieQuality.all.map(\.label)
+    public var recording = false
+    public var recordingSeconds = 0
 
     public var shutterCandidates: [String] { PhoneExposure.shutterCandidates(minSeconds: limits.minShutter, maxSeconds: limits.maxShutter) }
     public var isoCandidates: [String] { PhoneExposure.isoCandidates(min: limits.minISO, max: limits.maxISO) }
@@ -127,6 +134,24 @@ public struct PhoneCameraModel: Sendable, Equatable {
         if focusMode != Self.manualFocus { lensPosition = max(0, min(1, p)) }
     }
 
+    /// Nothing about the recording changes while one is running.
+    public mutating func setShootMode(_ v: String) {
+        if (v == "still" || v == "movie"), !recording { shootMode = v }
+    }
+
+    public mutating func setMovieQuality(_ v: String) {
+        if movieQualityCandidates.contains(v), !recording { movieQuality = v }
+    }
+
+    /// A different lens may not reach 4K; the choice falls to the best it does offer at the same frame rate.
+    public mutating func offer(movieQualities list: [PhoneMovieQuality]) {
+        guard !list.isEmpty, !recording else { return }
+        movieQualityCandidates = list.map(\.label)
+        guard !movieQualityCandidates.contains(movieQuality) else { return }
+        let fps = PhoneMovieQuality(label: movieQuality)?.fps
+        movieQuality = (list.first { $0.fps == fps } ?? list[0]).label
+    }
+
     public mutating func setZoom(_ z: Double) { zoom = min(max(1, z), max(1, limits.maxZoom)) }
 
     public func cameraState(battery: BatteryInfo?) -> CameraState {
@@ -135,10 +160,15 @@ public struct PhoneCameraModel: Sendable, Equatable {
                                  "setExposureMode", "actTakePicture"]
         if limits.supportsTouchFocus { apis.insert("setTouchAFPosition") }
         if limits.maxZoom > 1 { apis.insert("actZoom") }
+        apis.insert("setShootMode")
+        if shootMode == "movie" { apis.formUnion(["startMovieRec", "stopMovieRec"]) }
+        if movieQualityCandidates.count > 1 { apis.insert("setMovieQuality") }
         s.availableAPIs = apis
-        s.cameraStatus = capturing ? "StillCapturing" : "IDLE"
+        s.cameraStatus = recording ? "MovieRecording" : (capturing ? "StillCapturing" : "IDLE")
         s.liveviewStatus = true
-        s.shootMode = "still"; s.shootModeCandidates = ["still"]
+        s.shootMode = shootMode; s.shootModeCandidates = ["still", "movie"]
+        s.movieQuality = movieQuality; s.movieQualityCandidates = movieQualityCandidates
+        s.recordingTimeSeconds = recording ? recordingSeconds : 0
         s.exposureMode = exposureMode; s.exposureModeCandidates = [Self.auto, Self.manual]
         s.shutterSpeed = shutter; s.shutterSpeedCandidates = shutterCandidates
         s.fNumber = PhoneExposure.fNumberLabel(limits.aperture); s.fNumberCandidates = []
@@ -160,6 +190,14 @@ public struct PhoneCameraModel: Sendable, Equatable {
     }
 }
 
+/// Why a recording control was refused, in words for the screen.
+public struct PhoneRecordingError: Error, LocalizedError, Sendable, Equatable {
+    public let message: String
+    public var errorDescription: String? { message }
+    public static let stopFirst = PhoneRecordingError(message: "Stop recording first.")
+    public static let notInVideo = PhoneRecordingError(message: "Switch to VIDEO to record.")
+}
+
 /// The plumbing both phone backends share: the model behind a lock, and the state and capture streams.
 final class PhoneBackendCore: @unchecked Sendable {
     private let lock = NSLock()
@@ -168,6 +206,8 @@ final class PhoneBackendCore: @unchecked Sendable {
     private var _shotIndex = 0
     private let states = Broadcaster<CameraState>()
     let captures = CaptureBroadcaster()
+    /// Finished clips, one each.
+    let clips = Broadcaster<MovieClip>()
 
     private var _filter: (@Sendable (Data) -> Data?)?
     /// Looks are rendered here, off the camera's own queue, one photo at a time.
@@ -220,6 +260,26 @@ final class PhoneBackendCore: @unchecked Sendable {
     static func shotName(index: Int, at date: Date = Date()) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd_HHmmss"
         return "CHUD_\(f.string(from: date))_\(index).jpg"
+    }
+
+    static func clipName(at date: Date = Date()) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd_HHmmss"
+        return "CHUD_\(f.string(from: date)).mov"
+    }
+
+    /// A new file for a clip, in today's folder beside the photos.
+    func newClipURL() throws -> URL {
+        let dir = CaptureStore.directory(base: saveBase, date: Date())
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return CaptureStore.uniqueURL(in: dir, filename: Self.clipName())
+    }
+
+    /// Reports how a recording ended: the clip, or why there is none.
+    func deliver(clip result: Result<MovieClip, Error>) {
+        switch result {
+        case .success(let clip): clips.send(clip)
+        case .failure(let error): captures.send(.failed(shotIndex: -1, message: "The clip was not saved: \(error.localizedDescription)"))
+        }
     }
 
     /// Hands a finished JPEG to the session as one complete shot.

@@ -37,7 +37,8 @@ targets:
         UIViewControllerBasedStatusBarAppearance: false
         UIRequiresFullScreen: false
         NSLocalNetworkUsageDescription: "CinemaHUD finds and controls your Sony camera, or a Mac running CinemaHUD, on the local network."
-        NSPhotoLibraryAddUsageDescription: "CinemaHUD adds the photos you take to your library."
+        NSPhotoLibraryAddUsageDescription: "CinemaHUD adds the photos and clips you take to your library."
+        NSMicrophoneUsageDescription: "CinemaHUD records sound with the video you shoot on this device."
         NSCameraUsageDescription: "CinemaHUD uses the camera when you choose to shoot with this device."
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

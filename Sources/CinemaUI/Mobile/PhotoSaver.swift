@@ -36,6 +36,33 @@ public final class PhotoSaver {
         }
     }
 
+    /// Moves a finished clip into the Photos library and says, in words for the screen, where it went.
+    /// A clip that cannot go there stays in the app's folder, which the Files app shows.
+    public func save(clip: MovieClip) async -> String {
+        let length = String(format: "%d:%02d", Int(clip.seconds) / 60, Int(clip.seconds) % 60)
+        let kept = "Clip \(length) kept in Files, under CinemaHUD"
+        guard autoSave else { return kept + "." }
+        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard access == .authorized || access == .limited else { return kept + ". Photos access is off." }
+        do {
+            try await Self.add(clip)
+            return "Clip \(length) saved to Photos."
+        } catch {
+            return kept + ". Photos would not take it."
+        }
+    }
+
+    private nonisolated static func add(_ clip: MovieClip) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            let options = PHAssetResourceCreationOptions()
+            options.originalFilename = clip.url.lastPathComponent
+            options.shouldMoveFile = true          // a clip is large: one copy, in the library
+            let request = PHAssetCreationRequest.forAsset()
+            request.creationDate = clip.takenAt
+            request.addResource(with: .video, fileURL: clip.url, options: options)
+        }
+    }
+
     /// Photos runs the change block on its own queue, so it must not inherit the main actor.
     private nonisolated static func add(_ image: CapturedImage) async throws {
         try await PHPhotoLibrary.shared().performChanges {

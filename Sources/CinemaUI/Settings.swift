@@ -98,6 +98,10 @@ public final class OverlaySettings {
         didSet { UserDefaults.standard.set(phoneReadouts, forKey: "phoneReadouts") }
     }
     /// This device's camera: the row of looks over the top of the picture.
+    /// Reviewing a photo from this device's camera: the name, exposure, 100 % crop and focus marks. Off = the picture alone.
+    public var phoneReviewDetails: Bool = UserDefaults.standard.object(forKey: "phoneReviewDetails") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(phoneReviewDetails, forKey: "phoneReviewDetails") }
+    }
     public var phoneLooks: Bool = UserDefaults.standard.object(forKey: "phoneLooks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(phoneLooks, forKey: "phoneLooks") }
     }

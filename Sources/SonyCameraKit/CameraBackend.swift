@@ -94,6 +94,11 @@ protocol PhonePhotoFiltering: AnyObject {
     func setPhotoFilter(_ filter: (@Sendable (Data) -> Data?)?)
 }
 
+/// A camera on this device that records clips itself and hands each finished file over.
+protocol PhoneMovieRecording: AnyObject {
+    func movieClips() -> AsyncStream<MovieClip>
+}
+
 public enum ZoomDirection: String, Sendable { case `in` = "in", out = "out" }
 public enum ZoomMovement: String, Sendable { case start = "start", stop = "stop", oneShot = "1shot" }
 

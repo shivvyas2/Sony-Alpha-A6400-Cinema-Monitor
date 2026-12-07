@@ -7,7 +7,7 @@ final class PhoneCameraModelTests: XCTestCase {
         XCTAssertTrue(s.supports("setShutterSpeed")); XCTAssertTrue(s.supports("setExposureMode"))
         XCTAssertFalse(s.supports("setFNumber"))
         XCTAssertEqual(s.fNumber, "1.8"); XCTAssertTrue(s.fNumberCandidates.isEmpty)
-        XCTAssertEqual(s.shootMode, "still"); XCTAssertEqual(s.shootModeCandidates, ["still"])
+        XCTAssertEqual(s.shootMode, "still"); XCTAssertEqual(s.shootModeCandidates, ["still", "movie"])
         XCTAssertEqual(s.exposureModeCandidates, ["Auto", "Manual"])
         XCTAssertFalse(s.shutterSpeedCandidates.isEmpty); XCTAssertFalse(s.isoCandidates.isEmpty)
     }

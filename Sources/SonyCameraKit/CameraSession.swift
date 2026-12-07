@@ -71,6 +71,9 @@ public final class CameraSession {
     /// Blur, exposure and grain of each shot, keyed by shot id; filled in shortly after the file lands.
     public private(set) var quality: [Int: ShotQuality] = [:]
     @ObservationIgnored private var captureTask: Task<Void, Never>?
+    @ObservationIgnored private var clipTask: Task<Void, Never>?
+    /// Clips recorded with this device's camera since the app started, oldest first.
+    public private(set) var clips: [MovieClip] = []
     /// Backends number their shots from 1 on every connection; this keeps ids unique across reconnects.
     @ObservationIgnored private var shotBase = 0
     @ObservationIgnored private let bridgeShots = BridgeShotShelf()
@@ -188,6 +191,7 @@ public final class CameraSession {
         eventTask?.cancel(); eventTask = nil
         liveviewTask?.cancel(); liveviewTask = nil
         captureTask?.cancel(); captureTask = nil
+        clipTask?.cancel(); clipTask = nil
         reviewShot = nil
         if let backend { Task { await backend.disconnect() } }
         backend = nil
@@ -247,6 +251,16 @@ public final class CameraSession {
             for await event in events {
                 guard let self, !Task.isCancelled else { return }
                 self.handle(event)
+            }
+        }
+        clipTask?.cancel(); clipTask = nil
+        if let recorder = backend as? PhoneMovieRecording {
+            let finished = recorder.movieClips()
+            clipTask = Task { [weak self] in
+                for await clip in finished {
+                    guard let self, !Task.isCancelled else { return }
+                    self.clips.append(clip)
+                }
             }
         }
     }

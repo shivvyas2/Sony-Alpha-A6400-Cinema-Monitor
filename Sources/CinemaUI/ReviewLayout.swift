@@ -15,10 +15,17 @@ struct ReviewLayout: Equatable {
     static let caption: CGFloat = 26
     private static let gap: CGFloat = 8, minSide: CGFloat = 130
 
-    init(size: CGSize, aspect: CGFloat, header: CGFloat) {
+    /// `details` off: the picture alone, as large as the space under the header allows.
+    init(size: CGSize, aspect: CGFloat, header: CGFloat, details: Bool = true) {
         viewport = CGRect(x: 0, y: header, width: size.width, height: max(1, size.height - header))
         let gap = Self.gap
         let fit = Self.fit(aspect, in: viewport.size)
+        guard details else {
+            picture = CGRect(x: viewport.midX - fit.width / 2, y: viewport.midY - fit.height / 2, width: fit.width, height: fit.height)
+            loupe = .zero
+            loupeOverPicture = true
+            return
+        }
         if size.height > size.width {
             let room = viewport.height - fit.height - gap * 2
             if room >= Self.minSide + Self.caption {

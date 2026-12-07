@@ -33,11 +33,12 @@ struct MobileSettingsView: View {
                         Toggle("Looks row", isOn: $ov.phoneLooks)
                         Toggle("Sharpness meter", isOn: $ov.showSharpnessMeter)
                         Toggle("Hide everything", isOn: $ov.hideHUD)
+                        Toggle("Details when reviewing a photo", isOn: $ov.phoneReviewDetails)
                         Toggle("Show each photo after taking it", isOn: Binding(get: { session.phoneAutoReview }, set: { session.phoneAutoReview = $0 }))
                     } header: {
                         Text("Over the picture")
                     } footer: {
-                        Text("The eye button on the camera screen hides or shows all of these at once. New photos appear as the thumbnail beside the shutter.")
+                        Text("The eye button on the camera screen hides or shows all of these at once. New photos appear as the thumbnail beside the shutter. A photo opens as the picture alone; the ⓘ button there shows its name, exposure and 100 % crop.")
                     }
                 }
                 Section {

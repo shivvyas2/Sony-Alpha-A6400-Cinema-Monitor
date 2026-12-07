@@ -37,7 +37,7 @@ public enum LegalText {
 
     Images the camera hands over during a session are saved on this device, in the app's own folder (visible in the Files app under CinemaHUD). JPEGs are also added to your photo library, if you allow it; you can turn that off in Settings. The app can only add to the library, never read it. Blur, exposure and grain are measured on the device. Files stay on the device until you delete them, and the app does not upload anything. Export hands a photo to the app you pick in the share menu.
 
-    When you choose to shoot with this device's own camera, iOS asks for Camera permission. The picture is processed on the device, kept in the app's own folder and, if you allow it, added to your Photos library. CinemaHUD does not upload it.
+    When you choose to shoot with this device's own camera, iOS asks for Camera permission. The picture is processed on the device, kept in the app's own folder and, if you allow it, added to your Photos library. CinemaHUD does not upload it. When you switch to video there, iOS asks for Microphone permission so a clip has sound; the sound is recorded only while you are recording, into the clip itself, and stays on the device with it. Without the permission, clips are silent.
 
     # Settings
 

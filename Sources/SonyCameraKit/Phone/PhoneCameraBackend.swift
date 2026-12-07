@@ -13,7 +13,7 @@ public struct PhoneCameraError: Error, LocalizedError, Sendable {
 
 /// This device's own camera as a `CameraBackend`: shutter, ISO, white balance and focus are set by
 /// hand through the same controls a Sony camera uses. The lens aperture is fixed, so iris is read-only.
-public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFiltering, @unchecked Sendable {
+public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFiltering, PhoneMovieRecording, @unchecked Sendable {
     public let kind: CameraTransportKind = .phone
     private let name: String
     public var displayName: String { name }
@@ -43,6 +43,13 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
     private var photoDelegates: [Int64: PhotoDelegate] = [:]
     private let frames = Broadcaster<LiveImage>()
     private var battery: BatteryInfo?
+    // Video. `movie`, `quality` and the audio pieces belong to the camera queue; the recorder to the frame queue.
+    private var movie = false
+    private var quality = PhoneMovieQuality(label: UserDefaults.standard.string(forKey: "phoneMovieQuality") ?? "") ?? .standard
+    private let audioOutput = AVCaptureAudioDataOutput()
+    private var audioInput: AVCaptureDeviceInput?
+    private var writer: MovieWriter?
+    private var recordStart: Date?
 
     public init(name: String) { self.name = name }
 
@@ -74,6 +81,7 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
                 self.timer?.cancel(); self.timer = nil
                 self.observers.forEach(NotificationCenter.default.removeObserver); self.observers = []
                 self.rotationObservation = nil; self.rotation = nil
+                self.finishRecording()
                 if self.session.isRunning { self.session.stopRunning() }
                 cont.resume()
             }
@@ -141,6 +149,7 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
                 self?.queue.async { guard let self, self.timer != nil, !self.session.isRunning else { return }; self.session.startRunning() }
             },
             nc.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
+                self?.queue.async { self?.finishRecording() }      // a call or another app took the camera: keep what was shot
                 self?.core.captures.send(.failed(shotIndex: -1, message: "The camera is in use elsewhere. It resumes when it is free."))
             },
             nc.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: nil) { [weak self] _ in
@@ -154,6 +163,7 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         let newInput = try AVCaptureDeviceInput(device: new.device)
         session.beginConfiguration()
         if let input { session.removeInput(input) }
+        if movie { session.sessionPreset = Self.preset(quality, on: new.device) }
         guard session.canAddInput(newInput) else {
             if let input { session.addInput(input) }
             session.commitConfiguration()
@@ -163,20 +173,19 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         session.commitConfiguration()
         input = newInput; lens = new
 
-        let d = new.device, f = d.activeFormat
-        let limits = PhoneLimits(minISO: f.minISO, maxISO: f.maxISO,
-                                 minShutter: f.minExposureDuration.seconds, maxShutter: f.maxExposureDuration.seconds,
-                                 aperture: d.lensAperture, minBias: d.minExposureTargetBias, maxBias: d.maxExposureTargetBias,
-                                 focalLengthMM: nil,
-                                 supportsManualFocus: d.isLockingFocusWithCustomLensPositionSupported,
-                                 supportsTouchFocus: d.isFocusPointOfInterestSupported,
-                                 maxZoom: Double(min(d.maxAvailableVideoZoomFactor, 5)))
+        let d = new.device
+        applyFrameRate()
+        let limits = self.limits(of: d)
         if old == nil { core = PhoneBackendCore(limits: limits, saveBase: CaptureStore.defaultBase); core.reset(); core.setPhotoFilter(photoFilter) }
+        let offered = Self.qualities(on: d)
         core.update(battery: .some(battery)) { m in
             m.adopt(limits: limits)
             m.touchPoint = nil
             m.setZoom(1)
+            m.offer(movieQualities: offered)
         }
+        if old == nil { core.update { $0.setMovieQuality(self.quality.label) } }
+        quality = PhoneMovieQuality(label: core.model.movieQuality) ?? quality
         // The device remembers what an earlier session or lens left on it; make it match the controls.
         let m = core.model
         withDevice { d in d.cancelVideoZoomRamp(); d.videoZoomFactor = 1 }
@@ -193,6 +202,81 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
             self?.queue.async { self?.photoAngle = a; self?.applyAngles() }
         }
         syncInterface()
+    }
+
+    /// What the lens can do in the format it is in now. While filming, an exposure cannot outlast a frame.
+    private func limits(of d: AVCaptureDevice) -> PhoneLimits {
+        let f = d.activeFormat
+        var longest = f.maxExposureDuration.seconds
+        if movie { longest = min(longest, 1.0 / Double(quality.fps)) }
+        return PhoneLimits(minISO: f.minISO, maxISO: f.maxISO,
+                           minShutter: f.minExposureDuration.seconds, maxShutter: longest,
+                           aperture: d.lensAperture, minBias: d.minExposureTargetBias, maxBias: d.maxExposureTargetBias,
+                           focalLengthMM: nil,
+                           supportsManualFocus: d.isLockingFocusWithCustomLensPositionSupported,
+                           supportsTouchFocus: d.isFocusPointOfInterestSupported,
+                           maxZoom: Double(min(d.maxAvailableVideoZoomFactor, 5)))
+    }
+
+    // MARK: Video set-up
+
+    private static func preset(_ q: PhoneMovieQuality, on d: AVCaptureDevice) -> AVCaptureSession.Preset {
+        if q.lines >= 2160, d.supportsSessionPreset(.hd4K3840x2160) { return .hd4K3840x2160 }
+        return d.supportsSessionPreset(.hd1920x1080) ? .hd1920x1080 : .high
+    }
+
+    /// 4K is offered only on a lens that has it.
+    private static func qualities(on d: AVCaptureDevice) -> [PhoneMovieQuality] {
+        PhoneMovieQuality.all.filter { $0.lines < 2160 || d.supportsSessionPreset(.hd4K3840x2160) }
+    }
+
+    /// Holds the frame rate while filming; a photo leaves it to the camera.
+    private func applyFrameRate() {
+        let movie = movie, fps = Double(quality.fps)
+        withDevice { d in
+            guard movie else { d.activeVideoMinFrameDuration = .invalid; d.activeVideoMaxFrameDuration = .invalid; return }
+            guard d.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= fps && fps <= $0.maxFrameRate }) else { return }
+            let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
+            d.activeVideoMinFrameDuration = frame; d.activeVideoMaxFrameDuration = frame
+        }
+    }
+
+    /// Moves the session between the photo set-up and the filming one. On the camera queue.
+    private func configure(movie on: Bool, microphone: Bool) {
+        guard let d = lens?.device else { return }
+        movie = on
+        session.beginConfiguration()
+        let preset: AVCaptureSession.Preset = on ? Self.preset(quality, on: d) : .photo
+        if session.canSetSessionPreset(preset) { session.sessionPreset = preset }
+        if on, microphone {
+            if audioInput == nil, let mic = AVCaptureDevice.default(for: .audio), let input = try? AVCaptureDeviceInput(device: mic), session.canAddInput(input) {
+                session.addInput(input); audioInput = input
+            }
+            if !session.outputs.contains(audioOutput), session.canAddOutput(audioOutput) {
+                audioOutput.setSampleBufferDelegate(self, queue: frameQueue)
+                session.addOutput(audioOutput)
+            }
+        } else {
+            // Out of video the microphone is let go, so its indicator goes out.
+            if session.outputs.contains(audioOutput) { session.removeOutput(audioOutput) }
+            if let audioInput { session.removeInput(audioInput); self.audioInput = nil }
+        }
+        session.commitConfiguration()
+        applyFrameRate()
+        applyAngles()
+        // A different format has different limits, and forgets the zoom.
+        let limits = self.limits(of: d)
+        let zoom = Double(d.videoZoomFactor)
+        let m = core.update { m in m.adopt(limits: limits); m.setZoom(zoom) }
+        applyExposure(m); applyBias(m); applyWhiteBalance(m); applyFocus(m)
+    }
+
+    private static func microphoneAllowed() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return true
+        case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
+        default: return false
+        }
     }
 
     /// The live picture must sit upright in the interface as it is now (which, with rotation lock on,
@@ -220,6 +304,8 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
 
     /// Turns the pictures the right way up for how the device is held, and mirrors the front camera.
     private func applyAngles() {
+        // A clip keeps the shape it started with; turning the device mid-take must not turn its frames.
+        if core.model.recording { return }
         let front = lens?.device.position == .front
         angle = Self.angle(for: interface, front: front)
         for (output, a) in [(videoOutput as AVCaptureOutput, angle), (photoOutput as AVCaptureOutput, photoAngle)] {
@@ -243,7 +329,9 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
             self.syncInterface()
             let seconds = d.exposureDuration.seconds, iso = d.iso, lensPosition = d.lensPosition
             let zoom = Double(d.videoZoomFactor), ramping = d.isRampingVideoZoom
+            let filmed = self.recordStart.map { Int(Date().timeIntervalSince($0)) }
             self.core.update { m in
+                if m.recording, let filmed { m.recordingSeconds = filmed }
                 if seconds.isFinite, seconds > 0 { m.meter(seconds: seconds, iso: iso) }
                 m.observe(lensPosition: lensPosition)
                 if ramping { m.setZoom(zoom) }
@@ -348,9 +436,60 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
     }
     public func setFocusMode(_ v: String) async throws { try await run { self.applyFocus(self.core.update { $0.setFocusMode(v) }) } }
     public func focusDrive(steps: Int) async throws { try await run { self.applyFocus(self.core.update { $0.focusDrive(steps: steps) }) } }
-    public func setShootMode(_ v: String) async throws { if v != "still" { throw UnsupportedOperation("Video") } }
-    public func startMovie() async throws { throw UnsupportedOperation("Video") }
-    public func stopMovie() async throws { throw UnsupportedOperation("Video") }
+    // MARK: Video
+
+    func movieClips() -> AsyncStream<MovieClip> { core.clips.stream(buffering: .unbounded) }
+
+    public func setShootMode(_ v: String) async throws {
+        guard v == "still" || v == "movie" else { throw UnsupportedOperation("Mode \(v)") }
+        // Asked the first time video is chosen. Without it, clips are silent.
+        let microphone = v == "movie" ? await Self.microphoneAllowed() : false
+        try await run {
+            guard !self.core.model.recording else { throw PhoneRecordingError.stopFirst }
+            self.configure(movie: v == "movie", microphone: microphone)
+            self.core.update { $0.setShootMode(v) }
+        }
+    }
+
+    public func setMovieQuality(_ v: String) async throws {
+        try await run {
+            guard !self.core.model.recording else { throw PhoneRecordingError.stopFirst }
+            guard let q = PhoneMovieQuality(label: v), self.core.model.movieQualityCandidates.contains(v) else { throw UnsupportedOperation(v) }
+            self.quality = q
+            UserDefaults.standard.set(v, forKey: "phoneMovieQuality")
+            self.core.update { $0.setMovieQuality(v) }
+            if self.movie { self.configure(movie: true, microphone: self.audioInput != nil) }
+        }
+    }
+
+    public func startMovie() async throws {
+        try await run {
+            guard self.movie else { throw PhoneRecordingError.notInVideo }
+            guard !self.core.model.recording else { return }
+            guard self.videoOutput.connection(with: .video) != nil, self.session.isRunning else { throw PhoneCameraError(message: "The camera is not ready.") }
+            let compression = self.videoOutput.recommendedVideoSettings(forVideoCodecType: .hevc, assetWriterOutputFileType: .mov)?[AVVideoCompressionPropertiesKey] as? [String: Any]
+            let sound = self.audioInput == nil ? nil : self.audioOutput.recommendedAudioSettingsForAssetWriter(writingTo: .mov)
+            let w = try MovieWriter(url: try self.core.newClipURL(), compression: compression, audioSettings: sound)
+            self.frameQueue.sync { self.writer = w }
+            self.recordStart = Date()
+            self.core.update { $0.recording = true; $0.recordingSeconds = 0 }
+        }
+    }
+
+    public func stopMovie() async throws { try await run { self.finishRecording() } }
+
+    /// Closes the clip, if one is running, and hands it over. On the camera queue.
+    private func finishRecording() {
+        guard core.model.recording else { return }
+        recordStart = nil
+        core.update { $0.recording = false; $0.recordingSeconds = 0 }
+        frameQueue.async {
+            guard let w = self.writer else { return }
+            self.writer = nil
+            w.finish { [core = self.core] result in core.deliver(clip: result) }
+        }
+        applyAngles()
+    }
 
     public func autofocus() async throws {
         try await run {
@@ -445,6 +584,7 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         if id == PhoneBackendCore.exposureSettingID { try await setExposureMode(value); return }
         guard id == Self.settingID else { throw UnsupportedOperation("Setting \(id)") }
         try await run {
+            guard !self.core.model.recording else { throw PhoneRecordingError.stopFirst }
             guard let next = self.lenses.first(where: { $0.title == value }), next.title != self.lens?.title else { return }
             try self.use(next, keeping: self.core.model)
         }
@@ -503,9 +643,12 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
     }
 }
 
-extension PhoneCameraBackend: AVCaptureVideoDataOutputSampleBufferDelegate {
+extension PhoneCameraBackend: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+    /// Pictures and sound arrive on the same queue, which is also the recorder's.
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        if output === audioOutput { writer?.append(audio: sampleBuffer); return }
         guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        writer?.append(video: buffer, at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
         // No colour management, like the camera feeds: the monitor's looks and scopes read the values as they are.
         frames.send(LiveImage(CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])))
     }

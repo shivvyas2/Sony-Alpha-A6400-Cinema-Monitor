@@ -39,8 +39,10 @@
 	<string>CinemaHUD uses the camera when you choose to shoot with this device.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CinemaHUD finds and controls your Sony camera, or a Mac running CinemaHUD, on the local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>CinemaHUD records sound with the video you shoot on this device.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>CinemaHUD adds the photos you take to your library.</string>
+	<string>CinemaHUD adds the photos and clips you take to your library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

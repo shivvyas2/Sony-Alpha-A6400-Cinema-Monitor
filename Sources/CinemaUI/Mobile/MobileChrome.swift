@@ -145,22 +145,50 @@ struct MobileReadout: View {
 /// VIDEO | PHOTO, in the monitor's monochrome idiom.
 struct ModeSwitch: View {
     let mode: ShootingMode
+    /// One above the other, for a narrow column.
+    var vertical = false
     let onChange: (ShootingMode) -> Void
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             ForEach(ShootingMode.allCases, id: \.self) { m in
                 Button { onChange(m) } label: {
                     Text(m.rawValue).font(.system(size: 11, weight: .bold)).tracking(1.2)
                         .foregroundStyle(m == mode ? Color.black : Theme.text)
                         .frame(width: 66, height: 30)
                         .background(m == mode ? Theme.text : Color.clear)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(m == mode ? .isSelected : [])
             }
         }
         .background(Color.white.opacity(0.12))
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.white.opacity(0.25), lineWidth: 1))
+    }
+}
+
+/// What a clip from this device's camera is recorded at; tap to choose another. Locked while recording.
+struct MovieQualityMenu: View {
+    @Environment(CameraSession.self) private var session
+    var body: some View {
+        let s = session.state
+        Menu {
+            ForEach(s.movieQualityCandidates, id: \.self) { q in
+                Button { Task { await session.setMovieQuality(q) } } label: {
+                    if q == s.movieQuality { Label(q, systemImage: "checkmark") } else { Text(q) }
+                }
+            }
+        } label: {
+            Text(s.movieQuality ?? "--").font(.system(size: 11, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.horizontal, 10).frame(minWidth: 44, minHeight: 30)
+                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.white.opacity(0.25), lineWidth: 1))
+        }
+        .disabled(s.isRecording || !s.supports("setMovieQuality")).opacity(s.isRecording ? 0.4 : 1)
+        .accessibilityLabel("Recording quality, \(s.movieQuality ?? "not set")")
     }
 }
 
