@@ -55,6 +55,8 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
 
     private var photoFilter: (@Sendable (Data) -> Data?)?
     func setPhotoFilter(_ filter: (@Sendable (Data) -> Data?)?) { queue.async { self.photoFilter = filter; self.core.setPhotoFilter(filter) } }
+    private var rawFinisher: (@Sendable (Data) -> Data?)?
+    func setRawFinisher(_ finisher: (@Sendable (Data) -> Data?)?) { queue.async { self.rawFinisher = finisher; self.core.setRawFinisher(finisher) } }
 
     public static var hasCamera: Bool { AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified) != nil }
 
@@ -176,10 +178,12 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         let d = new.device
         applyFrameRate()
         let limits = self.limits(of: d)
-        if old == nil { core = PhoneBackendCore(limits: limits, saveBase: CaptureStore.defaultBase); core.reset(); core.setPhotoFilter(photoFilter) }
+        if old == nil { core = PhoneBackendCore(limits: limits, saveBase: CaptureStore.defaultBase); core.reset(); core.setPhotoFilter(photoFilter); core.setRawFinisher(rawFinisher) }
         let offered = Self.qualities(on: d)
+        let raw = configurePhoto(for: d)
         core.update(battery: .some(battery)) { m in
             m.adopt(limits: limits)
+            m.rawAvailable = raw
             m.touchPoint = nil
             m.setZoom(1)
             m.offer(movieQualities: offered)
@@ -241,6 +245,15 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         }
     }
 
+    /// Asks for the largest photo the lens gives (48 MP on the main lens of recent Pro phones) and turns
+    /// ProRAW on where there is one. Both depend on the session's format, so this runs after every change to it.
+    @discardableResult private func configurePhoto(for d: AVCaptureDevice) -> Bool {
+        let sizes = d.activeFormat.supportedMaxPhotoDimensions
+        if let largest = sizes.max(by: { Int($0.width) * Int($0.height) < Int($1.width) * Int($1.height) }) { photoOutput.maxPhotoDimensions = largest }
+        photoOutput.isAppleProRAWEnabled = photoOutput.isAppleProRAWSupported
+        return photoOutput.isAppleProRAWEnabled && photoOutput.availableRawPhotoPixelFormatTypes.contains(where: AVCapturePhotoOutput.isAppleProRAWPixelFormat)
+    }
+
     /// Moves the session between the photo set-up and the filming one. On the camera queue.
     private func configure(movie on: Bool, microphone: Bool) {
         guard let d = lens?.device else { return }
@@ -264,10 +277,11 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
         session.commitConfiguration()
         applyFrameRate()
         applyAngles()
-        // A different format has different limits, and forgets the zoom.
+        // A different format has different limits, and forgets the zoom and the photo size.
+        let raw = configurePhoto(for: d)
         let limits = self.limits(of: d)
         let zoom = Double(d.videoZoomFactor)
-        let m = core.update { m in m.adopt(limits: limits); m.setZoom(zoom) }
+        let m = core.update { m in m.adopt(limits: limits); m.setZoom(zoom); m.rawAvailable = raw }
         applyExposure(m); applyBias(m); applyWhiteBalance(m); applyFocus(m)
     }
 
@@ -597,7 +611,11 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
             guard self.photoOutput.connection(with: .video) != nil else { throw PhoneCameraError(message: "The camera is not ready.") }
             self.photoAngle = self.rotation?.videoRotationAngleForHorizonLevelCapture ?? self.photoAngle
             self.applyAngles()
-            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            let proRAW = PhoneRAW.isOn && self.photoOutput.isAppleProRAWEnabled
+                ? self.photoOutput.availableRawPhotoPixelFormatTypes.first(where: AVCapturePhotoOutput.isAppleProRAWPixelFormat) : nil
+            let jpeg: [String: Any] = [AVVideoCodecKey: AVVideoCodecType.jpeg]
+            let settings = proRAW.map { AVCapturePhotoSettings(rawPixelFormatType: $0, processedFormat: jpeg) } ?? AVCapturePhotoSettings(format: jpeg)
+            settings.maxPhotoDimensions = self.photoOutput.maxPhotoDimensions
             settings.photoQualityPrioritization = self.photoOutput.maxPhotoQualityPrioritization
             settings.flashMode = .off
             let id = settings.uniqueID
@@ -607,9 +625,10 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
                 self.queue.async {
                     self.photoDelegates[id] = nil
                     switch result {
-                    case .success(let data):
+                    case .success(let files):
                         self.core.update { $0.capturing = false; $0.shots += 1 }     // ready for the next shot while this one is finished
-                        self.core.deliver(jpeg: data, index: self.core.nextShotIndex())
+                        if let raw = files.raw { self.core.deliver(jpeg: files.picture, raw: raw, index: self.core.nextShotIndex()) }
+                        else { self.core.deliver(jpeg: files.picture, index: self.core.nextShotIndex()) }
                     case .failure(let error):
                         self.core.captures.send(.failed(shotIndex: -1, message: error.localizedDescription))
                         self.core.update { $0.capturing = false }
@@ -622,23 +641,27 @@ public final class PhoneCameraBackend: NSObject, CameraBackend, PhonePhotoFilter
     }
 
     private final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
-        private let done: (Result<Data, Error>) -> Void
+        typealias Files = (picture: Data, raw: Data?)
+        private let done: (Result<Files, Error>) -> Void
         private var finished = false
-        init(done: @escaping (Result<Data, Error>) -> Void) { self.done = done }
+        private var picture: Data?, raw: Data?
+        init(done: @escaping (Result<Files, Error>) -> Void) { self.done = done }
 
-        private func finish(_ r: Result<Data, Error>) {
+        private func finish(_ r: Result<Files, Error>) {
             if finished { return }
             finished = true; done(r)
         }
 
+        /// Called once for the picture and, with RAW on, once more for the RAW; the shot is whole when the capture ends.
         func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
             if let error { finish(.failure(error)); return }
-            if let data = photo.fileDataRepresentation() { finish(.success(data)) }
-            else { finish(.failure(PhoneCameraError(message: "The camera returned no picture."))) }
+            if photo.isRawPhoto { raw = photo.fileDataRepresentation() } else { picture = photo.fileDataRepresentation() }
         }
 
         func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
-            if let error { finish(.failure(error)) }
+            if let error { finish(.failure(error)); return }
+            if let picture { finish(.success((picture, raw))) }
+            else { finish(.failure(PhoneCameraError(message: "The camera returned no picture."))) }
         }
     }
 }

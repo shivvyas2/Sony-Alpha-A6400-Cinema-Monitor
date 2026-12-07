@@ -112,7 +112,41 @@ public enum RecipeLibrary {
        "contrast": 30, "highlights": -15, "shadows": 10, "whites": 20, "blacks": -15, "saturation": -100,
        "hsl": {"orange": {"hue": 0, "saturation": 0, "luminance": 10}, "yellow": {"hue": 0, "saturation": 0, "luminance": 10},
                "blue": {"hue": 0, "saturation": 0, "luminance": -30}},
-       "clarity": 25, "texture": 10, "grainAmount": 18, "grainSize": 30}
+       "clarity": 25, "texture": 10, "grainAmount": 18, "grainSize": 30},
+
+      {"id": "chrome", "name": "Chrome",
+       "contrast": 22, "highlights": -30, "shadows": -6, "whites": 0, "blacks": -12,
+       "temperature": 3, "tint": -2, "vibrance": -12, "saturation": -14,
+       "hsl": {"red": {"hue": 4, "saturation": -8, "luminance": -6}, "orange": {"hue": 0, "saturation": -6, "luminance": 2},
+               "yellow": {"hue": -6, "saturation": -18, "luminance": -4}, "green": {"hue": 10, "saturation": -28, "luminance": -10},
+               "aqua": {"hue": 8, "saturation": -22, "luminance": -8}, "blue": {"hue": -10, "saturation": -24, "luminance": -14},
+               "magenta": {"hue": 0, "saturation": -20, "luminance": 0}},
+       "gradeShadows": {"hue": 190, "saturation": 9}, "gradeHighlights": {"hue": 48, "saturation": 7},
+       "clarity": 8, "texture": -4, "grainAmount": 8, "grainSize": 22},
+
+      {"id": "true", "name": "True",
+       "contrast": 10, "highlights": -18, "shadows": 8, "whites": 4, "blacks": -4,
+       "temperature": -2, "tint": 0, "vibrance": 6, "saturation": 0,
+       "hsl": {"orange": {"hue": 0, "saturation": -4, "luminance": 3}, "green": {"hue": 4, "saturation": -6, "luminance": 0},
+               "blue": {"hue": 0, "saturation": 6, "luminance": -4}},
+       "texture": 4},
+
+      {"id": "portrait", "name": "Portrait",
+       "exposure": 0.08, "contrast": 12, "highlights": -28, "shadows": 12, "whites": 6, "blacks": -6,
+       "temperature": 7, "tint": 5, "vibrance": 10, "saturation": 2,
+       "hsl": {"red": {"hue": 6, "saturation": 10, "luminance": 2}, "orange": {"hue": -4, "saturation": 8, "luminance": 8},
+               "yellow": {"hue": -8, "saturation": -6, "luminance": 4}, "green": {"hue": -6, "saturation": -10, "luminance": 0},
+               "blue": {"hue": 0, "saturation": -6, "luminance": 0}},
+       "gradeHighlights": {"hue": 40, "saturation": 6},
+       "clarity": -6, "texture": -10, "glow": 6},
+
+      {"id": "vivid", "name": "Vivid",
+       "contrast": 30, "highlights": -22, "shadows": 4, "whites": 14, "blacks": -16,
+       "temperature": 0, "tint": 3, "vibrance": 30, "saturation": 8, "dehaze": 8,
+       "hsl": {"red": {"hue": 0, "saturation": 8, "luminance": -4}, "orange": {"hue": 0, "saturation": 4, "luminance": 2},
+               "yellow": {"hue": 6, "saturation": 16, "luminance": 4}, "green": {"hue": 8, "saturation": 24, "luminance": -6},
+               "aqua": {"hue": 0, "saturation": 12, "luminance": -6}, "blue": {"hue": 4, "saturation": 26, "luminance": -12}},
+       "clarity": 16, "texture": 14}
     ]
     """
 }

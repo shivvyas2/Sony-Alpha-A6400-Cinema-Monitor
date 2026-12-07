@@ -56,6 +56,8 @@ public struct PhoneCameraModel: Sendable, Equatable {
     /// What the lens in use can record, best first.
     public private(set) var movieQualityCandidates = PhoneMovieQuality.all.map(\.label)
     public var recording = false
+    /// The lens in use can save a RAW (Apple ProRAW) beside each photo.
+    public var rawAvailable = false
     public var recordingSeconds = 0
 
     public var shutterCandidates: [String] { PhoneExposure.shutterCandidates(minSeconds: limits.minShutter, maxSeconds: limits.maxShutter) }
@@ -163,6 +165,7 @@ public struct PhoneCameraModel: Sendable, Equatable {
         apis.insert("setShootMode")
         if shootMode == "movie" { apis.formUnion(["startMovieRec", "stopMovieRec"]) }
         if movieQualityCandidates.count > 1 { apis.insert("setMovieQuality") }
+        if rawAvailable { apis.insert(PhoneRAW.api) }
         s.availableAPIs = apis
         s.cameraStatus = recording ? "MovieRecording" : (capturing ? "StillCapturing" : "IDLE")
         s.liveviewStatus = true
@@ -213,6 +216,8 @@ final class PhoneBackendCore: @unchecked Sendable {
     /// Looks are rendered here, off the camera's own queue, one photo at a time.
     private let finishing = DispatchQueue(label: "cinemahud.phone.finishing", qos: .userInitiated)
     func setPhotoFilter(_ f: (@Sendable (Data) -> Data?)?) { lock.withLock { _filter = f } }
+    private var _rawFinisher: (@Sendable (Data) -> Data?)?
+    func setRawFinisher(_ f: (@Sendable (Data) -> Data?)?) { lock.withLock { _rawFinisher = f } }
 
     /// Where finished shots are kept, in dated folders like every other camera's.
     private let saveBase: URL
@@ -291,6 +296,21 @@ final class PhoneBackendCore: @unchecked Sendable {
         }
     }
 
+    /// A shot that came with a RAW: the RAW is kept as it is, and the picture is developed from it
+    /// (falling back to the camera's own picture, with the look, if that fails).
+    func deliver(jpeg data: Data, raw: Data, index: Int) {
+        let (filter, finisher) = lock.withLock { (_filter, _rawFinisher) }
+        finishing.async {
+            let name = Self.shotName(index: index)
+            let rawName = (name as NSString).deletingPathExtension + ".dng"
+            let picture = autoreleasepool { finisher?(raw) } ?? filter?(data) ?? data
+            if let url = try? CaptureStore.write(raw, base: self.saveBase, filename: rawName) {
+                self.captures.send(.image(CapturedImage(url: url, kind: .raw, filename: url.lastPathComponent, takenAt: Date(), shotIndex: index)))
+            }
+            self.write(picture, index: index)
+        }
+    }
+
     private func write(_ data: Data, index: Int) {
         do {
             let url = try CaptureStore.write(data, base: saveBase, filename: Self.shotName(index: index))
@@ -300,4 +320,11 @@ final class PhoneBackendCore: @unchecked Sendable {
             captures.send(.failed(shotIndex: -1, message: "Could not save the photo: \(error.localizedDescription)"))
         }
     }
+}
+
+/// The RAW switch for this device's camera: on unless turned off, remembered across launches.
+public enum PhoneRAW {
+    public static let api = "phoneRAW"
+    public static let key = "phoneRAW"
+    public static var isOn: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 }

@@ -102,6 +102,10 @@ public final class OverlaySettings {
     public var phoneReviewDetails: Bool = UserDefaults.standard.object(forKey: "phoneReviewDetails") as? Bool ?? false {
         didSet { UserDefaults.standard.set(phoneReviewDetails, forKey: "phoneReviewDetails") }
     }
+    /// This device's camera: a RAW beside each photo, and the photo developed from it. On unless turned off.
+    public var phoneRAW: Bool = PhoneRAW.isOn {
+        didSet { UserDefaults.standard.set(phoneRAW, forKey: PhoneRAW.key) }
+    }
     public var phoneLooks: Bool = UserDefaults.standard.object(forKey: "phoneLooks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(phoneLooks, forKey: "phoneLooks") }
     }

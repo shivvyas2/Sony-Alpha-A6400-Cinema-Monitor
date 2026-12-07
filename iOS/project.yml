@@ -26,8 +26,8 @@ targets:
       path: CinemaHUDMobile/Info.plist
       properties:
         CFBundleDisplayName: CinemaHUD
-        CFBundleShortVersionString: "2.7.0"
-        CFBundleVersion: "20"
+        CFBundleShortVersionString: "2.8.0"
+        CFBundleVersion: "21"
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen:
           UIColorName: LaunchBackground

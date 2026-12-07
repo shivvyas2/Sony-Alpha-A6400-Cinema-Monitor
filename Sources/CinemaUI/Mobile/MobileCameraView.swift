@@ -300,7 +300,10 @@ public struct MobileCameraView: View {
                 Spacer(minLength: 0)
                 if session.state.isRecording { recordingBadge } else { ModeSwitch(mode: overlays.shootingMode, vertical: true) { switchMode(to: $0) } }
                 primaryButton
-                if overlays.shootingMode == .video { MovieQualityMenu() } else { lastShot }
+                if overlays.shootingMode == .video { MovieQualityMenu() } else {
+                    lastShot
+                    if session.phoneRAWAvailable { RawSwitch() }
+                }
                 Spacer(minLength: 0)
             }
             .frame(width: 92)
@@ -312,7 +315,7 @@ public struct MobileCameraView: View {
         HStack(spacing: 10) {
             // While a clip runs the mode cannot change, so its place shows the take instead.
             if session.state.isRecording { recordingBadge } else { ModeSwitch(mode: overlays.shootingMode) { switchMode(to: $0) } }
-            if overlays.shootingMode == .video { MovieQualityMenu() }
+            if overlays.shootingMode == .video { MovieQualityMenu() } else if session.phoneRAWAvailable { RawSwitch() }
         }
         .frame(height: 34)
     }

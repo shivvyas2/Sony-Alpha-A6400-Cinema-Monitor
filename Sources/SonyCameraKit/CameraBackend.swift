@@ -92,6 +92,8 @@ public struct StillSize: Sendable, Equatable, Hashable, Identifiable {
 /// A camera that hands over finished photos made on this device, and lets them be finished further (a look).
 protocol PhonePhotoFiltering: AnyObject {
     func setPhotoFilter(_ filter: (@Sendable (Data) -> Data?)?)
+    /// Develops a RAW (DNG data) into the finished picture, look included. nil keeps the camera's own picture.
+    func setRawFinisher(_ finisher: (@Sendable (Data) -> Data?)?)
 }
 
 /// A camera on this device that records clips itself and hands each finished file over.

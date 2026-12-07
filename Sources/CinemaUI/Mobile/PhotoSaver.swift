@@ -19,16 +19,20 @@ public final class PhotoSaver {
     /// `skipping`: files from earlier sessions, which were dealt with when they were taken.
     public func sync(_ shots: [CapturedShot], skipping earlier: Set<CapturedImage.ID> = []) {
         guard autoSave else { return }
-        for image in shots.compactMap(\.jpeg) where !image.isPreview && status[image.id] == nil && !earlier.contains(image.id) { save(image) }
+        for shot in shots {
+            guard let image = shot.jpeg, !image.isPreview, status[image.id] == nil, !earlier.contains(image.id) else { continue }
+            save(image, raw: shot.raw.flatMap { $0.url.pathExtension.lowercased() == "dng" ? $0.url : nil })
+        }
     }
 
-    public func save(_ image: CapturedImage) {
+    /// `raw`: a DNG taken with the picture, kept in the same Photos item (shown there as RAW + JPEG).
+    public func save(_ image: CapturedImage, raw: URL? = nil) {
         status[image.id] = .saving
         Task {
             let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
             guard access == .authorized || access == .limited else { status[image.id] = .denied; return }
             do {
-                try await Self.add(image)
+                try await Self.add(image, raw: raw)
                 status[image.id] = .saved
             } catch {
                 status[image.id] = .failed(error.localizedDescription)
@@ -64,13 +68,18 @@ public final class PhotoSaver {
     }
 
     /// Photos runs the change block on its own queue, so it must not inherit the main actor.
-    private nonisolated static func add(_ image: CapturedImage) async throws {
+    private nonisolated static func add(_ image: CapturedImage, raw: URL?) async throws {
         try await PHPhotoLibrary.shared().performChanges {
             let options = PHAssetResourceCreationOptions()
             options.originalFilename = image.filename
             let request = PHAssetCreationRequest.forAsset()
             request.creationDate = image.takenAt
             request.addResource(with: .photo, fileURL: image.url, options: options)
+            if let raw {
+                let rawOptions = PHAssetResourceCreationOptions()
+                rawOptions.originalFilename = raw.lastPathComponent
+                request.addResource(with: .alternatePhoto, fileURL: raw, options: rawOptions)
+            }
         }
     }
 }

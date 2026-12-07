@@ -28,12 +28,14 @@ public final class DemoPhoneBackend: CameraBackend, PhonePhotoFiltering, PhoneMo
 
     public func connect() async throws -> CameraState {
         core.reset()
+        core.update { $0.rawAvailable = true }      // so the RAW switch can be seen in the simulator; the stand-in has no RAW to give
         return core.state
     }
 
     public func disconnect() async { await endRecording() }
     func movieClips() -> AsyncStream<MovieClip> { core.clips.stream(buffering: .unbounded) }
     func setPhotoFilter(_ filter: (@Sendable (Data) -> Data?)?) { core.setPhotoFilter(filter) }
+    func setRawFinisher(_ finisher: (@Sendable (Data) -> Data?)?) { core.setRawFinisher(finisher) }
 
     public func stateUpdates() -> AsyncThrowingStream<CameraState, Error> { core.stateStream() }
     public func liveviewFrames() -> AsyncThrowingStream<Data, Error> { AsyncThrowingStream { $0.finish() } }

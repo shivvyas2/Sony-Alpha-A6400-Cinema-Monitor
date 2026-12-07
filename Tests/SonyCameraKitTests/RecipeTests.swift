@@ -4,7 +4,7 @@ import XCTest
 final class RecipeTests: XCTestCase {
     func testLibraryHoldsTheSixApprovedRecipes() {
         XCTAssertEqual(RecipeLibrary.all.map(\.name), ["Night Amber", "Blue Hour", "Golden", "Overcast", "Daylight", "Mono"])
-        XCTAssertEqual(Set(RecipeLibrary.all.map(\.id)).count, 6)
+        XCTAssertEqual(Set(RecipeLibrary.all.map(\.id)).count, 10)
         XCTAssertNil(RecipeLibrary.recipe(id: "nope"))
         XCTAssertEqual(RecipeLibrary.recipe(id: "mono")?.name, "Mono")
     }

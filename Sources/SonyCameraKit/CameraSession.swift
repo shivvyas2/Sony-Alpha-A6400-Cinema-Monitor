@@ -100,6 +100,12 @@ public final class CameraSession {
     @ObservationIgnored public var phonePhotoFilter: (@Sendable (Data) -> Data?)? {
         didSet { (backend as? PhonePhotoFiltering)?.setPhotoFilter(phonePhotoFilter) }
     }
+    /// Develops the RAW this device's camera took into the finished picture (DNG data in, JPEG out).
+    @ObservationIgnored public var phoneRawFinisher: (@Sendable (Data) -> Data?)? {
+        didSet { (backend as? PhonePhotoFiltering)?.setRawFinisher(phoneRawFinisher) }
+    }
+    /// This device's camera can save a RAW beside each photo.
+    public var phoneRAWAvailable: Bool { transport == .phone && state.supports(PhoneRAW.api) }
     /// The whole-photo sharpness and exposure check is for camera files; this device's own shots skip it.
     public var qualityCheckAvailable: Bool { transport != .phone }
     @ObservationIgnored private var interpolator: MotionInterpolator? = MotionInterpolator()
@@ -170,6 +176,7 @@ public final class CameraSession {
         disconnect()
         self.backend = backend
         (backend as? PhonePhotoFiltering)?.setPhotoFilter(phonePhotoFilter)
+        (backend as? PhonePhotoFiltering)?.setRawFinisher(phoneRawFinisher)
         transport = backend.kind
         phase = .connecting(await backend.displayName)
         do {

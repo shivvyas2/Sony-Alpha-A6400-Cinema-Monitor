@@ -169,6 +169,25 @@ struct ModeSwitch: View {
     }
 }
 
+/// RAW on or off for this device's camera, always in view beside the shutter. On: a 48 MP RAW is kept with
+/// each photo and the photo is developed from it. Lit when on.
+struct RawSwitch: View {
+    @Environment(OverlaySettings.self) private var overlays
+    var body: some View {
+        let on = overlays.phoneRAW
+        Button { overlays.phoneRAW.toggle() } label: {
+            Text("RAW").font(.system(size: 11, weight: .bold)).tracking(1.2)
+                .foregroundStyle(on ? Color.black : Theme.dim)
+                .padding(.horizontal, 10).frame(minWidth: 52, minHeight: 30)
+                .background(on ? Theme.accent : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(Color.white.opacity(on ? 0 : 0.25), lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("RAW").accessibilityValue(on ? "On" : "Off").accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
 /// What a clip from this device's camera is recorded at; tap to choose another. Locked while recording.
 struct MovieQualityMenu: View {
     @Environment(CameraSession.self) private var session

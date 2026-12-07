@@ -89,6 +89,9 @@ struct MobileRootView: View {
         .onChange(of: overlays.recipeID, initial: true) { _, _ in
             if let recipe = overlays.recipe { session.phonePhotoFilter = { RecipeRenderer.render(jpeg: $0, recipe: recipe) } }
             else { session.phonePhotoFilter = nil }
+            // With RAW on, the picture is developed from the RAW and the look goes over that.
+            let recipe = overlays.recipe
+            session.phoneRawFinisher = { RawDeveloper.render(raw: $0, recipe: recipe) }
         }
         .onChange(of: session.transport) { _, t in
             // After a session ends, come back to where it was started from.
